@@ -3,7 +3,7 @@ import AutoQuant
 
 open Lean
 
-/-- Audits every kernel-checked constant across all 8 compiled `AutoQuant` modules,
+/-- Audits every kernel-checked constant across all 11 compiled `AutoQuant` modules,
     failing if any constant depends on `sorryAx` or any axiom outside the three standard
     Lean axioms (`propext`, `Classical.choice`, `Quot.sound`). -/
 def auditAll : CoreM Unit := do
@@ -39,3 +39,20 @@ def auditAll : CoreM Unit := do
   IO.println "AUDIT PASSED: zero sorryAx and strictly standard axioms."
 
 #eval auditAll
+
+-- Explicit axiom verification on the flagship theorems of the three newly mechanized modules
+#print axioms AutoQuant.combNBTA_sound
+#print axioms AutoQuant.combNBTA_complete_of_comb
+#print axioms AutoQuant.ternary_counterexample_accepted
+#print axioms AutoQuant.ternaryDTA_has_ramsey
+#print axioms AutoQuant.lemma18_stockmeyer_local
+#print axioms AutoQuant.lemma27_global_soundness
+#print axioms AutoQuant.theorem3_succinct_bglz_iff
+#print axioms AutoQuant.theorem3_pure_ramsey_pad_iff
+#print axioms AutoQuant.bpt_lemma_3_1
+#print axioms AutoQuant.view2_exact
+#print axioms AutoQuant.almostConstView_iff
+#print axioms AutoQuant.phiUndec_inSigma8
+#print axioms AutoQuant.phiUndecPure_inSigma8
+#print axioms AutoQuant.prop28_minsky_iff_phiUndec
+#print axioms AutoQuant.prop28_pure_ramsey_iff

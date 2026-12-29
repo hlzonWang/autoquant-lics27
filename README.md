@@ -1,4 +1,4 @@
-# AutoQuant: Mechanized Lean 4 Semantic Core & Verification Suite
+# AutoQuant: Mechanized Lean 4 Core & Adversarial Verification Suite
 
 Companion artifact for the paper:
 
@@ -9,8 +9,8 @@ Companion artifact for the paper:
 
 This repository contains two zero-dependency verification components:
 
-1. **`lean/` — Zero-Mathlib Lean 4.37.1 Semantic Core (`AutoQuant`)**  
-   16,577 LOC, 557 user declarations, 3,419 kernel-checked constants, **zero `sorry`**, **zero compiler warnings**, and solely the three standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).
+1. **`lean/` — Zero-Mathlib Lean 4.37.1 Formalization (`AutoQuant`)**  
+   26,052 LOC across 11 compiled modules, 1,038 user declarations, 6,847 kernel-checked constants, **zero `sorry`**, **zero compiler warnings**, and solely the three standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).
 2. **`verify/` — Pure-Python Adversarial Verification Suite**  
    84,749 passing checks across 796 finite-state, tree, $\omega$-word, counter, and Minsky-reduction instances using only the Python 3 standard library.
 
@@ -18,8 +18,13 @@ This repository contains two zero-dependency verification components:
 
 As stated in Section 6 and Appendix C of the paper:
 
-- **Mechanized in Lean 4**: full-formula semantic compilation (self-contained on finite words and finite trees; parameterized by an explicit `NBAComplementer` hypothesis on $\omega$-words in `FullFormula.lean`), word/tree quantifier elimination, the one-shot Chain-of-Spines collapse (`OmegaChain.lean`, independent of `NBAComplementer`), non-injective word normalization (`ReductionsAndNonInj.lean`), the $9$- and $12$-state $\omega$-Ramsey gadgets (`OmegaRamseyUndec.lean`, independent of `NBAComplementer`), and the dual-carry Stockmeyer, $S^{\mathfrak{c}}$ padding, and Minsky single-step cores.
-- **Proved on paper**: asymptotic complexity bounds, BGLZ oracle reductions, and full ATM / BPT16 global encodings (Sections 3–5 and Appendices A–B).
+- **Mechanized in Lean 4**:
+  - Full-formula semantic compilation (`FullFormula.lean`, self-contained on finite words and finite trees; parameterized by an explicit `NBAComplementer` hypothesis on $\omega$-words) and $\mathrm{MOD}$ translation.
+  - Word and tree quantifier elimination (`WordRamsey.lean`, `TreeQuantifiers.lean`), non-injective word normalization (`ReductionsAndNonInj.lean`), and the one-shot Chain-of-Spines collapse (`OmegaChain.lean`, independent of `NBAComplementer`).
+  - Unbounded-rank $\mathrm{D{\uparrow}TA}$ comb-NBTA construction and ternary counterexample for Appendix A.5 / Lemma 16 (`UnboundedRankNBTA.lean`).
+  - End-to-end Theorem 3 succinct-BGLZ lower-bound reduction (`TreeLowerBound.lean`): $9$-state bottom-up carry DTA, dual-carry Level-$k$ Stockmeyer trees (Lemma 18), $3$-cell neighborhood checker DTA, non-circular $5$-step global soundness (Lemma 27), ATM acceptance equivalence, and $S^\infty$-padding transfer to pure $\Sigma_n[\exists^{\mathrm{ram}}]$.
+  - End-to-end Theorem 8 / Proposition 28 $\omega$-Ramsey non-regularity and fixed $\Sigma_8$ undecidability (`OmegaRamseyUndec.lean` + `OmegaUndecFull.lean`, both independent of `NBAComplementer`): $9$- and $12$-state Büchi gadgets (Lemmas 25–26), BPT16 Lemmas 2.1, 2.2, and 3.1 from scratch, explicit $3$-state View 2 automaton, all $9$ derived depth-$3$ views over sparse-$Z$ truncated blocks, fixed machine-independent $\Sigma_8[\exists,\exists^{\mathrm{ram}}]$ and pure $\Sigma_8[\exists^{\mathrm{ram}}]$ sentences, and bidirectional Minsky-machine halting equivalence.
+- **Proved on paper**: asymptotic Turing-machine time/space complexity bounds (e.g., $\mathrm{NL}$ transducer composition, Savitch, Piterman determinization, Calude et al. parity games) and external literature citations (Sections 3–5).
 
 ## Repository Layout
 
@@ -32,8 +37,11 @@ As stated in Section 6 and Appendix C of the paper:
 | `lean/AutoQuant/OmegaRamseyUndec.lean` | Lemmas 25, 26 | `limNBA_accepts_iff`, `not_omegaRegular_limInf`, `exists_existsRam_selLim_iff_unbounded` | 2,859 |
 | `lean/AutoQuant/FullFormula.lean` | Full $\mathrm{FO}[\mathcal{Q}]$, Thms. 1–7 (def./$\mathrm{MOD}$) | `toBlockPrenex_sound`, `translateAltInfToMod_equiv`, `word_`/`tree_`/`omega_fullFormula_compile` | 4,333 |
 | `lean/AutoQuant/ReductionsAndNonInj.lean` | Cor. 13; Lem. 18, Thms. 3, 8 (cores) | `nonMinNFA_accepts_conv`, `noninj_word_lrep_eval_iff`, `stockmeyer_modSucc_iff`, `pad_irreflRamsey_iff`, `minsky_step_iff` | 1,836 |
-| `lean/AutoQuant.lean` | Root library import | Imports all 7 modules above | 8 |
-| `lean/audit_axioms.lean` | Standalone kernel axiom auditor | Checks all 3,419 constants for `sorryAx` and non-standard axioms | — |
+| `lean/AutoQuant/UnboundedRankNBTA.lean` | App. A.5, Lemma 16 (unbounded rank) | `combStateList_length`, `combNBTA_sound`, `combNBTA_complete_of_comb`, `ternary_counterexample_accepted`, `ternaryDTA_has_ramsey` | 1,172 |
+| `lean/AutoQuant/TreeLowerBound.lean` | Thm. 3, Lemmas 18 & 27, App. A.1–A.4 | `carryOutAccepts_iff`, `lemma18_stockmeyer_local`, `lemma27_global_soundness`, `theorem3_succinct_bglz_iff`, `theorem3_pure_ramsey_pad_iff` | 2,514 |
+| `lean/AutoQuant/OmegaUndecFull.lean` | Thm. 8(2), Prop. 28, BPT16, App. B | `bpt_lemma_3_1`, `view2_exact`, `almostConstView_iff`, `phiUndec_inSigma8`, `prop28_minsky_iff_phiUndec`, `prop28_pure_ramsey_iff` | 5,786 |
+| `lean/AutoQuant.lean` | Root library import | Imports all 10 submodules above | 11 |
+| `lean/audit_axioms.lean` | Standalone kernel axiom auditor | Checks all 6,847 constants for `sorryAx` and non-standard axioms | — |
 | `verify/run_all.py` | Adversarial test driver (Suites 1–5) | Runs all 84,749 checks across 796 instances | — |
 
 ## Reproduction
@@ -49,7 +57,7 @@ lake env lean audit_axioms.lean
 ```
 
 Expected output of `audit_axioms.lean`:
-- 8 audited `AutoQuant` modules, 3,419 kernel constants
+- 11 audited `AutoQuant` modules, 6,847 kernel constants
 - `sorryAx` count: `0`
 - Axioms used: strictly a subset of `{propext, Classical.choice, Quot.sound}`
 

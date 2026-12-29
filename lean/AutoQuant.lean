@@ -6,3 +6,6 @@ import AutoQuant.OmegaChain
 import AutoQuant.OmegaRamseyUndec
 import AutoQuant.FullFormula
 import AutoQuant.ReductionsAndNonInj
+import AutoQuant.UnboundedRankNBTA
+import AutoQuant.TreeLowerBound
+import AutoQuant.OmegaUndecFull
