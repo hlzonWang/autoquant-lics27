@@ -1,0 +1,6 @@
+name = "AutoQuant"
+version = "0.1.0"
+defaultTargets = ["AutoQuant"]
+
+[[lean_lib]]
+name = "AutoQuant"
