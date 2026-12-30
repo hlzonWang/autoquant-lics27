@@ -2494,7 +2494,7 @@ theorem inSigma_replaceExWithDummyRam {τ : Type u} {arity : τ → Nat} :
       | exRam _ _ ih => exact .exRam rfl ih
       | exInf hQ _ => exact nomatch hQ
       | exUnc hQ _ => exact nomatch hQ
-      | exMod hQ _ => exact nomatch hQ
+      | exMod hQ _ _ _ => exact nomatch hQ
     exact hstep h
 
 /-- **Kernel-Checked Pure `Σ_8[∃^ram]` Alternation Membership of `phiUndecPure` (Proposition 28)**! -/

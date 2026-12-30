@@ -480,7 +480,9 @@ theorem coarsen_span {A : Type u} {Γ : Type v} {Q : Type w}
 
 /-- **Lemma III.4 (Coarsening Stability)**:
     If `(p*, T, π_0)` is a Block-Chain Witness and `sub' : Nat → Nat` is ANY strictly increasing
-    subsequence of `T`, then `(p*, T ∘ sub', π'_0)` is a Block-Chain Witness with the **same** `p*`! -/
+    subsequence of `T`, then `(p*, T ∘ sub', π'_0)` is a Block-Chain Witness with the **same** `p*`,
+    and every supplied prefix run `π_0` on `[0, T 0)` extends to `π'_0` on `[0, T (sub' 0))`
+    agreeing with `π_0` on `[0, T 0)` along level-1 baseline blocks! -/
 theorem coarsening_stability {A : Type u} {Γ : Type v} {Q : Type w}
     {qs : List QKind} {M : NBA A Γ Q qs.length} {u : Nat → A}
     {pStar : Fin (numInf qs + 1) → Q} {T : Nat → Nat} (hT : StrictMonoNat T)
@@ -489,21 +491,32 @@ theorem coarsening_stability {A : Type u} {Γ : Type v} {Q : Type w}
       (∃ W, IsBaseline M u pStar (T a) (T (a + 1)) W) ∧
       (∀ k : Fin qs.length, IsTypeKBlock M u pStar (T a) (T (a + 1)) k))
     (sub' : Nat → Nat) (hsub' : StrictMonoNat sub') :
-    HasPrefixRun M u (T (sub' 0)) (pStar ⟨0, Nat.zero_lt_succ _⟩) ∧
+    (HasPrefixRun M u (T (sub' 0)) (pStar ⟨0, Nat.zero_lt_succ _⟩) ∧
+      ∀ q0 w0, M.init q0 → SegRun M u w0 0 (T 0) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false →
+        ∃ w0', (∀ t, t < T 0 → ∀ i, w0' i t = w0 i t) ∧
+          SegRun M u w0' 0 (T (sub' 0)) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false) ∧
     ∀ a,
       (∃ W, IsBaseline M u pStar (T (sub' a)) (T (sub' (a + 1))) W) ∧
       (∀ k : Fin qs.length, IsTypeKBlock M u pStar (T (sub' a)) (T (sub' (a + 1))) k) := by
-  constructor
-  · cases h0 : sub' 0 with
-    | zero => exact hpref
+  have hExt : ∀ q0 w0, M.init q0 → SegRun M u w0 0 (T 0) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false →
+      ∃ w0', (∀ t, t < T 0 → ∀ i, w0' i t = w0 i t) ∧
+        SegRun M u w0' 0 (T (sub' 0)) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false := by
+    intro q0 w0 _ hseg0
+    cases h0 : sub' 0 with
+    | zero => exact ⟨w0, fun _ _ _ => rfl, hseg0⟩
     | succ d =>
-      rcases hpref with ⟨q0, w0, hinit, hseg0⟩
       rcases (coarsen_span hT hblocks 0 d).1 with ⟨W, hW⟩
       have h12 : 0 ≤ T 0 := Nat.zero_le _
       have h23 : T 0 ≤ T (d + 1) := Nat.le_of_lt (hT 0 (d + 1) (Nat.zero_lt_succ d))
       have hsegW := segRun_weaken_needF (hW.2 ⟨0, Nat.zero_lt_succ _⟩)
       rw [Nat.zero_add] at hsegW
-      exact ⟨q0, _, hinit, segRun_append h12 h23 hseg0 hsegW⟩
+      refine ⟨fun i t => if t < T 0 then w0 i t else W ⟨0, Nat.zero_lt_succ _⟩ i t,
+        fun t ht i => by simp [ht], segRun_append h12 h23 hseg0 hsegW⟩
+  constructor
+  · refine ⟨?_, hExt⟩
+    rcases hpref with ⟨q0, w0, hinit, hseg0⟩
+    rcases hExt q0 w0 hinit hseg0 with ⟨w0', _, hseg0'⟩
+    exact ⟨q0, w0', hinit, hseg0'⟩
   · intro a
     have hlt : sub' a < sub' (a + 1) := hsub' a (a + 1) (Nat.lt_succ_self a)
     have hdiff : sub' a + (sub' (a + 1) - sub' a - 1) + 1 = sub' (a + 1) := by omega
@@ -2495,7 +2508,7 @@ theorem eval_to_blockChain {Γ : Type u} {Q : Type w} [FinType Γ] [FinType Q]
       have hsubFinal_mono : StrictMonoNat subFinal := (hgood d).1.comp hsubSep_mono
       let pStar' : Fin (numInf (.unc :: qs) + 1) → Q := fun s => pF c ⟨s.val, by omega⟩
       refine ⟨pStar', subFinal, hsubFinal_mono, ?_, ?_⟩
-      · have hpref_c := hcoar_c.1
+      · have hpref_c := hcoar_c.1.1
         rw [hTc_eq_Td 0] at hpref_c
         exact hasPrefixRun_of_peel hpref_c
       · intro a

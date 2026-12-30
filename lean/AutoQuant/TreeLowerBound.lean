@@ -571,10 +571,23 @@ def StockLocalSyn (m : Nat) : {k : Nat} → StockTree k → Prop
     (∀ hl : cs.length - 1 < cs.length,
       ∀ j (hj : j < (stockBits (cs[cs.length - 1]).2.2.2).length), (stockBits (cs[cs.length - 1]).2.2.2)[j] = true)
 
+/-- Exact Level-1 (`k = 0`) bit-guessing `BadSucc^mod_1` predicate (Lemma 18):
+    guesses a position `i` with prefix carry flag `all1` on `[0..i-1]` where `bs2[i]`
+    violates the incremented bit `xor bs1[i] carry`. -/
+def BadSuccMod1Bit (bs1 bs2 : List Bool) : Prop :=
+  ∃ i, ∃ h1 : i < bs1.length, ∃ h2 : i < bs2.length,
+    (bs2[i]'h2) ≠ xor (bs1[i]'h1) (decide (∀ j (hj : j < i), bs1[j]'(by omega) = true))
+
+/-- Exact Level-1 (`k = 0`) bit-guessing `BadSucc_1` predicate (Lemma 18):
+    either `BadSuccMod1Bit` holds or `bs1` is all-`1` (non-modular overflow). -/
+def BadSucc1Bit (bs1 bs2 : List Bool) : Prop :=
+  BadSuccMod1Bit bs1 bs2 ∨ ∀ i (hi : i < bs1.length), bs1[i]'hi = true
+
 /-- Exact inductive comparison and successor formulas from Lemma 18 (`Neq_k`, `Eq_k`, `BadSucc_k`,
-    `BadSucc^mod_k`). -/
+    `BadSucc^mod_k`), using bit-level checks at Level 1 (`k = 0`) and dual carries for `k ≥ 1`. -/
 def StockNeq : {k : Nat} → StockTree k → StockTree k → Prop
-  | 0, bs1, bs2 => bs1 ≠ bs2
+  | 0, bs1, bs2 =>
+    ∃ i, ∃ h1 : i < bs1.length, ∃ h2 : i < bs2.length, (bs1[i]'h1) ≠ (bs2[i]'h2)
   | _ + 1, cs1, cs2 =>
     ∃ i1, ∃ hi1 : i1 < cs1.length, ∃ i2, ∃ hi2 : i2 < cs2.length,
       (cs1[i1]).1 ≠ (cs2[i2]).1 ∧ ¬ StockNeq (cs1[i1]).2.2.2 (cs2[i2]).2.2.2
@@ -591,7 +604,7 @@ def StockLocSuccMod {k : Nat} (U1 U2 : StockTree (k + 1)) : Prop :=
 
 /-- Exact `BadSucc_{k+1}` formula (Lemma 18). -/
 def StockBadSucc : {k : Nat} → StockTree k → StockTree k → Prop
-  | 0, U1, U2 => stockVal U2 ≠ stockVal U1 + 1
+  | 0, U1, U2 => BadSucc1Bit U1 U2
   | _ + 1, cs1, cs2 =>
     ¬ StockLocSucc cs1 cs2 ∨
     (∃ c1, ∃ hc1 : c1 < cs1.length, ∃ c2, ∃ hc2 : c2 < cs2.length,
@@ -604,8 +617,8 @@ def StockBadSucc : {k : Nat} → StockTree k → StockTree k → Prop
         StockEq (cs1[r1]).2.2.2 (cs2[r2]).2.2.2)
 
 /-- Exact `BadSucc^mod_{k+1}` formula (Lemma 18). -/
-def StockBadSuccMod (m : Nat) : {k : Nat} → StockTree k → StockTree k → Prop
-  | 0, U1, U2 => stockVal U2 ≠ (stockVal U1 + 1) % towerN m 1
+def StockBadSuccMod (_m : Nat) : {k : Nat} → StockTree k → StockTree k → Prop
+  | 0, U1, U2 => BadSuccMod1Bit U1 U2
   | _ + 1, cs1, cs2 =>
     ¬ StockLocSuccMod cs1 cs2 ∨
     (∃ c1, ∃ hc1 : c1 < cs1.length, ∃ c2, ∃ hc2 : c2 < cs2.length,
@@ -617,10 +630,39 @@ def StockBadSuccMod (m : Nat) : {k : Nat} → StockTree k → StockTree k → Pr
         c1 < r1 ∧ c2 < r2 ∧ (cs1[r1]).1 ≠ (cs2[r2]).1 ∧
         StockEq (cs1[r1]).2.2.2 (cs2[r2]).2.2.2)
 
+private theorem first_false_of_not_all_true {m : Nat} (u : Fin m → Bool)
+    (hnot : ¬ ∀ j : Fin m, u j = true) :
+    ∃ c : Fin m, u c = false ∧ ∀ j : Fin m, j.val < c.val → u j = true := by
+  have hex : ∃ n, ∃ hn : n < m, u ⟨n, hn⟩ = false := by
+    apply Classical.byContradiction
+    intro h
+    apply hnot
+    intro j
+    cases hj : u j with
+    | true => rfl
+    | false => exact absurd ⟨j.val, j.isLt, hj⟩ h
+  have hmin : ∀ n, (∃ hn : n < m, u ⟨n, hn⟩ = false) →
+      ∃ c, (∃ hc : c < m, u ⟨c, hc⟩ = false) ∧ ∀ j < c, ∀ hj : j < m, u ⟨j, hj⟩ = true := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro hn
+      by_cases hlt : ∃ j < n, ∃ hj : j < m, u ⟨j, hj⟩ = false
+      · rcases hlt with ⟨j, hjn, hj⟩
+        exact ih j hjn hj
+      · refine ⟨n, hn, fun j hjn hj => ?_⟩
+        cases hv : u ⟨j, hj⟩ with
+        | true => rfl
+        | false => exact absurd ⟨j, hjn, hj, hv⟩ hlt
+  rcases hex with ⟨n, hn⟩
+  rcases hmin n hn with ⟨c, ⟨hc, hcu⟩, hpre⟩
+  exact ⟨⟨c, hc⟩, hcu, fun j hj => hpre j.val hj j.isLt⟩
+
 /-- **Lemma 18 (Localized Precondition) — Exact Soundness & Completeness of `Neq`, `Eq`,
     `BadSucc`, `BadSucc^mod`**:
     Assuming ONLY that the selected pair `(U1, U2)` is valid in `T_{k+1}`, all four formulas
-    decide exact value equality/disequality and (non-)modular successor! -/
+    decide exact value equality/disequality and (non-)modular successor (proved from bit-level
+    prefix-carry predicates at Level 1 and canonical dual carries at Levels `k ≥ 2`)! -/
 theorem lemma18_stockmeyer_local (m : Nat) :
     ∀ {k : Nat} {U1 U2 : StockTree k}, StockValid m U1 → StockValid m U2 →
       (StockNeq U1 U2 ↔ stockVal U1 ≠ stockVal U2) ∧
@@ -633,19 +675,108 @@ theorem lemma18_stockmeyer_local (m : Nat) :
     intro bs1 bs2 hV1 hV2
     have hlen1 : bs1.length = m := hV1
     have hlen2 : bs2.length = m := hV2
-    have hNeq : (bs1 ≠ bs2) ↔ listBitVal bs1 ≠ listBitVal bs2 := by
-      rw [listBitVal_eq_finBitVal_of_len bs1 hlen1, listBitVal_eq_finBitVal_of_len bs2 hlen2]
-      apply not_congr
-      rw [finBitVal_inj]
+    let u1 : Fin m → Bool := fun i => bs1[i.val]'(by omega)
+    let u2 : Fin m → Bool := fun i => bs2[i.val]'(by omega)
+    have hv1 : stockVal (k := 0) bs1 = finBitVal u1 := listBitVal_eq_finBitVal_of_len bs1 hlen1
+    have hv2 : stockVal (k := 0) bs2 = finBitVal u2 := listBitVal_eq_finBitVal_of_len bs2 hlen2
+    have hNeq : StockNeq (k := 0) bs1 bs2 ↔ stockVal (k := 0) bs1 ≠ stockVal (k := 0) bs2 := by
+      rw [hv1, hv2]
       constructor
-      · intro heq; subst heq; rfl
-      · intro hf
-        apply List.ext_getElem (hlen1.trans hlen2.symm)
-        intro i hi1 hi2
-        exact congrFun hf ⟨i, by omega⟩
-    refine ⟨hNeq, ?_, Iff.rfl, Iff.rfl⟩
-    dsimp only [StockEq, StockNeq, stockVal, stockBits]
-    rw [hNeq, Classical.not_not]
+      · rintro ⟨i, h1, h2, hne⟩ hval
+        have hfeq := (finBitVal_inj u1 u2).mp hval
+        have hi := congrFun hfeq ⟨i, by omega⟩
+        exact hne hi
+      · intro hval
+        apply Classical.byContradiction
+        intro hno
+        apply hval
+        rw [finBitVal_inj]
+        funext i
+        apply Classical.byContradiction
+        intro hne
+        exact hno ⟨i.val, by omega, by omega, hne⟩
+    have hModPos : (¬ BadSuccMod1Bit bs1 bs2) ↔ finBitVal u2 = (finBitVal u1 + 1) % 2 ^ m := by
+      rw [stockmeyer_modSucc_iff u1 u2]
+      constructor
+      · intro hnot
+        have hbit : ∀ i : Fin m,
+            u2 i = xor (u1 i) (decide (∀ j (hj : j < i.val), bs1[j]'(by omega) = true)) := by
+          intro i
+          apply Classical.byContradiction
+          intro hne
+          exact hnot ⟨i.val, by omega, by omega, hne⟩
+        by_cases hall : ∀ j : Fin m, u1 j = true
+        · refine Or.inr ⟨hall, fun i => ?_⟩
+          have hb := hbit i
+          have hpre : (∀ j (hj : j < i.val), bs1[j]'(by omega) = true) :=
+            fun j hj => hall ⟨j, by omega⟩
+          rw [decide_eq_true hpre, hall i] at hb
+          exact hb
+        · rcases first_false_of_not_all_true u1 hall with ⟨c, hcu, hpreU⟩
+          refine Or.inl ⟨c, ⟨hcu, hpreU⟩, ⟨?_, fun j hj => ?_⟩, fun j hj => ?_⟩
+          · have hb := hbit c
+            have hpre : (∀ j (hj : j < c.val), bs1[j]'(by omega) = true) :=
+              fun j hj => hpreU ⟨j, by omega⟩ hj
+            rw [decide_eq_true hpre, hcu] at hb
+            exact hb
+          · have hb := hbit j
+            have hpre : (∀ l (hl : l < j.val), bs1[l]'(by omega) = true) :=
+              fun l hl => hpreU ⟨l, by omega⟩ (Nat.lt_trans hl hj)
+            rw [decide_eq_true hpre, hpreU j hj] at hb
+            exact hb
+          · have hb := hbit j
+            have hnp : ¬ (∀ l (hl : l < j.val), bs1[l]'(by omega) = true) := by
+              intro hp
+              have hc' := hp c.val hj
+              have hcu' : bs1[c.val]'(by omega) = false := hcu
+              rw [hcu'] at hc'; exact nomatch hc'
+            rw [decide_eq_false hnp, Bool.xor_false] at hb
+            exact hb.symm
+      · rintro (⟨c, ⟨hcu, hpreU⟩, ⟨hcv, hpreV⟩, habove⟩ | ⟨hu1, hv0⟩) ⟨i, h1, h2, hne⟩
+        · rcases Nat.lt_trichotomy i c.val with hlt | heq | hgt
+          · have hpre : (∀ j (hj : j < i), bs1[j]'(by omega) = true) :=
+              fun j hj => hpreU ⟨j, by omega⟩ (Nat.lt_trans hj hlt)
+            have hi1 : bs1[i]'h1 = true := hpreU ⟨i, by omega⟩ hlt
+            have hi2 : bs2[i]'h2 = false := hpreV ⟨i, by omega⟩ hlt
+            rw [decide_eq_true hpre, hi1, hi2] at hne; exact hne rfl
+          · subst heq
+            have hpre : (∀ j (hj : j < c.val), bs1[j]'(by omega) = true) :=
+              fun j hj => hpreU ⟨j, by omega⟩ hj
+            have hi1 : bs1[c.val]'h1 = false := hcu
+            have hi2 : bs2[c.val]'h2 = true := hcv
+            rw [decide_eq_true hpre, hi1, hi2] at hne; exact hne rfl
+          · have hnp : ¬ (∀ j (hj : j < i), bs1[j]'(by omega) = true) := by
+              intro hp; have hc' := hp c.val hgt
+              have hcu' : bs1[c.val]'(by omega) = false := hcu
+              rw [hcu'] at hc'; exact nomatch hc'
+            have heqBit : bs1[i]'h1 = bs2[i]'h2 := habove ⟨i, by omega⟩ hgt
+            rw [decide_eq_false hnp, Bool.xor_false, heqBit] at hne; exact hne rfl
+        · have hpre : (∀ j (hj : j < i), bs1[j]'(by omega) = true) :=
+            fun j hj => hu1 ⟨j, by omega⟩
+          have hi1 : bs1[i]'h1 = true := hu1 ⟨i, by omega⟩
+          have hi2 : bs2[i]'h2 = false := hv0 ⟨i, by omega⟩
+          rw [decide_eq_true hpre, hi1, hi2] at hne; exact hne rfl
+    have hSuccPos : (¬ BadSucc1Bit bs1 bs2) ↔ finBitVal u2 = finBitVal u1 + 1 := by
+      rw [stockmeyer_succ_iff u1 u2]
+      dsimp only [BadSucc1Bit]
+      rw [not_or, hModPos, stockmeyer_modSucc_iff u1 u2]
+      constructor
+      · rintro ⟨hmod | ⟨hu1, _⟩, hnotAll⟩
+        · exact hmod
+        · exact absurd (fun i hi => hu1 ⟨i, by omega⟩) hnotAll
+      · intro hsucc
+        rcases hsucc with ⟨c, ⟨hcu, hpreU⟩, hcv, habove⟩
+        refine ⟨Or.inl ⟨c, ⟨hcu, hpreU⟩, hcv, habove⟩, fun hall => ?_⟩
+        have hc1 := hall c.val (by omega)
+        have hcu' : bs1[c.val]'(by omega) = false := hcu
+        rw [hcu'] at hc1; exact nomatch hc1
+    refine ⟨hNeq, ?_, ?_, ?_⟩
+    · dsimp only [StockEq]; rw [hNeq, Classical.not_not]
+    · dsimp only [StockBadSucc]; rw [hv1, hv2]
+      exact ⟨fun h heq => hSuccPos.mpr heq h, fun hne => Classical.byContradiction fun h => hne (hSuccPos.mp h)⟩
+    · dsimp only [StockBadSuccMod]; rw [hv1, hv2]
+      change BadSuccMod1Bit bs1 bs2 ↔ finBitVal u2 ≠ (finBitVal u1 + 1) % 2 ^ m
+      exact ⟨fun h heq => hModPos.mpr heq h, fun hne => Classical.byContradiction fun h => hne (hModPos.mp h)⟩
   | succ k ih =>
     intro cs1 cs2 hV1 hV2
     let N := towerN m (k + 1)
@@ -2284,13 +2415,17 @@ theorem noBug_at_cLeaf {Q A : Type} [DecidableEq Q] [DecidableEq A]
 
 /-- **Lemma 27 (Non-Circular Global Soundness of Succinct Counter Reduction)**:
     Any infinite directed clique `t : Nat → DecTree Q A k` witnessing
-    `∃^ram s, t ∃ z : NoBug M w m k s t z` yields a valid global `AcceptingCompTree`
-    of the ATM `M` on `w` in space `towerN m (k + 1)`! -/
+    `∃^ram s, t ∃ z : NoBug M w m k s t z` locks a specific frontier node `vN` (a `c`-leaf
+    of `t (N - 1)` and an `a`-node of `t N`, `N = towerN m (k + 1)`) whose locked decoration
+    `τLock` erases to a valid global `AcceptingCompTree` of `M` on `w` in space `N`! -/
 theorem lemma27_global_soundness {Q A : Type} [DecidableEq Q] [DecidableEq A]
     (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
     (t : Nat → DecTree Q A k)
     (hclique : ∀ i j, i < j → ∃ z, NoBug M w m k (t i) (t j) z) :
-    ∃ τ : ATMCompTree Q A, M.AcceptingCompTree w (towerN m (k + 1)) τ := by
+    ∃ vN vL vR τLock,
+      (t (towerN m (k + 1) - 1)).isCLeaf vN ∧
+      (t (towerN m (k + 1))).subtreeAt? vN = some (.nodeA vL vR τLock) ∧
+      M.AcceptingCompTree w (towerN m (k + 1)) τLock.eraseAddrs := by
   let N := towerN m (k + 1)
   have hNpos : 0 < N := towerN_pos hm (k + 1)
   -- Build the frontier chain `v 0 ∈ c(t 0)` and `v (r+1) = v r ++ step r ∈ c(t (r+1))`
@@ -2351,7 +2486,7 @@ theorem lemma27_global_soundness {Q A : Type} [DecidableEq Q] [DecidableEq A]
         ValidCompAtCell M N p1 h1 τLock.eraseAddrs → ValidCompAtCell M N p2 h2 τLock.eraseAddrs := by
       intro p1 p2 h1 h2 heq; subst heq; exact id
     exact hcongr hp' ha hpeq hCell
-  exact ⟨τLock.eraseAddrs, (hallCells 0 hNpos).1,
+  exact ⟨(chain (N - 1)).1, vL, vR, τLock, (chain (N - 1)).2, hLock, (hallCells 0 hNpos).1,
     validCompTree_of_all_cells M N hNpos τLock.eraseAddrs (fun a ha => (hallCells a ha).2)⟩
 
 /-! ### Completeness Construction & End-to-End Theorem 3 -/
@@ -2475,7 +2610,8 @@ theorem theorem3_succinct_bglz_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
         have := noBug_aCount_lt hz; rw [heq] at this; omega
     exact ⟨tSeq, hinj, hcl⟩
   · rintro ⟨tSeq, _, hcl⟩
-    exact lemma27_global_soundness M w m k hm tSeq hcl
+    rcases lemma27_global_soundness M w m k hm tSeq hcl with ⟨_, _, _, τLock, _, _, hAcc⟩
+    exact ⟨τLock.eraseAddrs, hAcc⟩
 
 /-- **Pure `Σ_n[∃^ram]` `S^∞`-Padding Transfer for Theorem 3 (`thm:tree-ramsey`, `thm:tree-threshold`)**:
     Over the padded universe `DecTree × Nat` (where `NoBug` ignores the `Nat` copy index),

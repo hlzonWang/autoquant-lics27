@@ -257,7 +257,7 @@ inductive SigmaStep {τ : Type u} {arity : τ → Nat} (Q : QAllow)
   | exInf {φ} : Q.hasInf = true → SigmaStep Q F φ → SigmaStep Q F (.exInf φ)
   | exRam {φ} : Q.hasRam = true → SigmaStep Q F φ → SigmaStep Q F (.exRam φ)
   | exUnc {φ} : Q.hasUnc = true → SigmaStep Q F φ → SigmaStep Q F (.exUnc φ)
-  | exMod {r q φ} : Q.hasMod = true → SigmaStep Q F φ → SigmaStep Q F (.exMod r q φ)
+  | exMod {r q φ} : Q.hasMod = true → r < q → 2 ≤ q → SigmaStep Q F φ → SigmaStep Q F (.exMod r q φ)
 
 /-- Exact quantifier-alternation hierarchy `Σ_n[Q]` matching Section 2 verbatim. -/
 def InSigma {τ : Type u} {arity : τ → Nat} :
@@ -303,7 +303,7 @@ theorem sigmaStep_mapVars {τ : Type u} {arity : τ → Nat} {Q : QAllow}
   | _, _, f, _, .exInf hQ h => .exInf hQ (sigmaStep_mapVars hF (liftVar1 f) h)
   | _, _, f, _, .exRam hQ h => .exRam hQ (sigmaStep_mapVars hF (liftVar2 f) h)
   | _, _, f, _, .exUnc hQ h => .exUnc hQ (sigmaStep_mapVars hF (liftVar1 f) h)
-  | _, _, f, _, .exMod hQ h => .exMod hQ (sigmaStep_mapVars hF (liftVar1 f) h)
+  | _, _, f, _, .exMod hQ hr hq h => .exMod hQ hr hq (sigmaStep_mapVars hF (liftVar1 f) h)
 
 theorem inSigma_mapVars {τ : Type u} {arity : τ → Nat} :
     ∀ (n : Nat) (Q : QAllow) {k k' : Nat} (f : Fin k → Fin k') {φ : Formula arity k},
@@ -982,7 +982,7 @@ theorem toBlockPrenex_sound {τ : Type u} {arity : τ → Nat} {U : Type v}
       apply existsUnc_congr; intro x
       rw [← hE (snoc1 env x)]
       exact applyPrefix_congr S qs _ _ (fun e' => by rw [eval_castFormula, eval_castFormula]) (snoc1 env x)
-  | exMod hQ _ =>
+  | exMod hQ _ _ _ =>
     rw [hNoMod] at hQ; exact absurd hQ (by decide)
 
 /-! ## 3. Exact `¬∃∞` to `Σ_1[MOD]` Translation (Theorems `thm:tree-mod` & `thm:omega-mod`) -/
@@ -1071,7 +1071,7 @@ theorem translateAltInfToMod_inSigma1 {τ : Type u} {arity : τ → Nat} :
   | _, 0, _, hQF => .base (.base hQF)
   | _, n + 1, ψ, hQF =>
     let ih := translateAltInfToMod_inSigma1 n (castFormula (by omega) ψ) (isQF_mapVars hQF)
-    .or (.exMod rfl ih) (.exMod rfl ih)
+    .or (.exMod rfl (by decide) (by decide) ih) (.exMod rfl (by decide) (by decide) ih)
 
 theorem translateAltInfToMod_equiv {τ : Type u} {arity : τ → Nat} {U : Type v}
     (S : RelStruct τ arity U) :
