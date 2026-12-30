@@ -35,7 +35,7 @@ As stated in Section 6 and Appendix C of the paper:
 | `lean/AutoQuant/TreeQuantifiers.lean` | Lemmas 15, 16 | `treeExistsNFTA_iff`, `treeInfNFTA_iff`, `treeRamNFTA_iff` | 2,360 |
 | `lean/AutoQuant/OmegaChain.lean` | Lemma 20, Theorem 21, Corollary 22 | `coarsening_stability`, `chain_collapse_iff`, `chainNBA_accepts_iff` | 3,847 |
 | `lean/AutoQuant/OmegaRamseyUndec.lean` | Lemmas 25, 26 | `limNBA_accepts_iff`, `not_omegaRegular_limInf`, `exists_existsRam_selLim_iff_unbounded` | 2,859 |
-| `lean/AutoQuant/FullFormula.lean` | Full $\mathrm{FO}[\mathcal{Q}]$, Thms. 1–7 (def./$\mathrm{MOD}$) | `toBlockPrenex_sound`, `translateAltInfToMod_equiv`, `word_`/`tree_`/`omega_fullFormula_compile` | 4,333 |
+| `lean/AutoQuant/FullFormula.lean` | $\mathrm{FO}[\exists,\exists^\infty,\exists^{\mathrm{ram}}]$ / $\Sigma_n[\exists,\exists^\infty,\exists^{>\aleph_0}]$ def., $\mathrm{MOD}$ chain | `toBlockPrenex_sound`, `translateAltInfToMod_equiv`, `word_`/`tree_`/`omega_fullFormula_compile` | 4,333 |
 | `lean/AutoQuant/ReductionsAndNonInj.lean` | Cor. 13; Lem. 18, Thms. 3, 8 (cores) | `nonMinNFA_accepts_conv`, `noninj_word_lrep_eval_iff`, `stockmeyer_modSucc_iff`, `pad_irreflRamsey_iff`, `minsky_step_iff` | 1,836 |
 | `lean/AutoQuant/UnboundedRankNBTA.lean` | App. A.5, Lemma 16 (unbounded rank) | `combStateList_length`, `combNBTA_sound`, `combNBTA_complete_of_comb`, `ternary_counterexample_accepted`, `ternaryDTA_has_ramsey` | 1,172 |
 | `lean/AutoQuant/TreeLowerBound.lean` | Thm. 3, Lemmas 18 & 27, App. A.1–A.4 | `carryOutAccepts_iff`, `lemma18_stockmeyer_local`, `lemma27_global_soundness`, `theorem3_succinct_bglz_iff`, `theorem3_pure_ramsey_pad_iff` | 2,514 |
@@ -59,7 +59,7 @@ lake env lean audit_axioms.lean
 Expected output of `audit_axioms.lean`:
 - 11 audited `AutoQuant` modules, 6,847 kernel constants
 - `sorryAx` count: `0`
-- Axioms used: strictly a subset of `{propext, Classical.choice, Quot.sound}`
+- No axioms outside `{propext, Classical.choice, Quot.sound}`
 
 ### 2. Run the Python Adversarial Verification Suite
 
