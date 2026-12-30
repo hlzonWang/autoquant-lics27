@@ -1620,7 +1620,7 @@ def selLimRel (M A S x y : Nat → Bool) : Prop :=
       (m k ≤ px ∧ px < m (k + 1) ∧ x px = true) →
       (m k ≤ py ∧ py < m (k + 1) ∧ y py = true) → px < py)
 
-/-- States of the 10-state synchronous NBA `selLimNBA` recognizing `selLimRel`.
+/-- States of the 12-state synchronous NBA `selLimNBA` recognizing `selLimRel`.
     - `init`: before first `M = true` (reads `M = 0, S = 0, x = 0, y = 0`)
     - `preSkip` / `pre00` / `pre10` / `pre01` / `pre11`: pre-threshold phase
     - `postSkip` / `post00` / `post10` / `post11` / `post00Acc` / `post10Acc`: post-threshold phase
