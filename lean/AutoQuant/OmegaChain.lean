@@ -481,8 +481,8 @@ theorem coarsen_span {A : Type u} {Γ : Type v} {Q : Type w}
 /-- **Lemma III.4 (Coarsening Stability)**:
     If `(p*, T, π_0)` is a Block-Chain Witness and `sub' : Nat → Nat` is ANY strictly increasing
     subsequence of `T`, then `(p*, T ∘ sub', π'_0)` is a Block-Chain Witness with the **same** `p*`,
-    and every supplied prefix run `π_0` on `[0, T 0)` extends to `π'_0` on `[0, T (sub' 0))`
-    agreeing with `π_0` on `[0, T 0)` along level-1 baseline blocks! -/
+    and every supplied prefix state trace `ρ0` (reading `w0`) on `[0, T 0]` extends to an explicit
+    trace `ρ0'` (reading `w0'`) on `[0, T (sub' 0)]` agreeing with `(w0, ρ0)` throughout `[0, T 0]`! -/
 theorem coarsening_stability {A : Type u} {Γ : Type v} {Q : Type w}
     {qs : List QKind} {M : NBA A Γ Q qs.length} {u : Nat → A}
     {pStar : Fin (numInf qs + 1) → Q} {T : Nat → Nat} (hT : StrictMonoNat T)
@@ -492,31 +492,68 @@ theorem coarsening_stability {A : Type u} {Γ : Type v} {Q : Type w}
       (∀ k : Fin qs.length, IsTypeKBlock M u pStar (T a) (T (a + 1)) k))
     (sub' : Nat → Nat) (hsub' : StrictMonoNat sub') :
     (HasPrefixRun M u (T (sub' 0)) (pStar ⟨0, Nat.zero_lt_succ _⟩) ∧
-      ∀ q0 w0, M.init q0 → SegRun M u w0 0 (T 0) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false →
-        ∃ w0', (∀ t, t < T 0 → ∀ i, w0' i t = w0 i t) ∧
-          SegRun M u w0' 0 (T (sub' 0)) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false) ∧
+      ∀ (w0 : Fin qs.length → Nat → Γ) (ρ0 : Nat → Q),
+        M.init (ρ0 0) → ρ0 (T 0) = pStar ⟨0, Nat.zero_lt_succ _⟩ →
+        (∀ t, t < T 0 → M.step (ρ0 t) (u t) (fun i => w0 i t) (ρ0 (t + 1))) →
+        ∃ (w0' : Fin qs.length → Nat → Γ) (ρ0' : Nat → Q),
+          (∀ t, t < T 0 → ∀ i, w0' i t = w0 i t) ∧
+          (∀ t, t ≤ T 0 → ρ0' t = ρ0 t) ∧
+          ρ0' (T (sub' 0)) = pStar ⟨0, Nat.zero_lt_succ _⟩ ∧
+          (∀ t, t < T (sub' 0) → M.step (ρ0' t) (u t) (fun i => w0' i t) (ρ0' (t + 1)))) ∧
     ∀ a,
       (∃ W, IsBaseline M u pStar (T (sub' a)) (T (sub' (a + 1))) W) ∧
       (∀ k : Fin qs.length, IsTypeKBlock M u pStar (T (sub' a)) (T (sub' (a + 1))) k) := by
-  have hExt : ∀ q0 w0, M.init q0 → SegRun M u w0 0 (T 0) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false →
-      ∃ w0', (∀ t, t < T 0 → ∀ i, w0' i t = w0 i t) ∧
-        SegRun M u w0' 0 (T (sub' 0)) q0 (pStar ⟨0, Nat.zero_lt_succ _⟩) false := by
-    intro q0 w0 _ hseg0
+  have hExt : ∀ (w0 : Fin qs.length → Nat → Γ) (ρ0 : Nat → Q),
+      M.init (ρ0 0) → ρ0 (T 0) = pStar ⟨0, Nat.zero_lt_succ _⟩ →
+      (∀ t, t < T 0 → M.step (ρ0 t) (u t) (fun i => w0 i t) (ρ0 (t + 1))) →
+      ∃ (w0' : Fin qs.length → Nat → Γ) (ρ0' : Nat → Q),
+        (∀ t, t < T 0 → ∀ i, w0' i t = w0 i t) ∧
+        (∀ t, t ≤ T 0 → ρ0' t = ρ0 t) ∧
+        ρ0' (T (sub' 0)) = pStar ⟨0, Nat.zero_lt_succ _⟩ ∧
+        (∀ t, t < T (sub' 0) → M.step (ρ0' t) (u t) (fun i => w0' i t) (ρ0' (t + 1))) := by
+    intro w0 ρ0 _ hρ0_end htr0
     cases h0 : sub' 0 with
-    | zero => exact ⟨w0, fun _ _ _ => rfl, hseg0⟩
+    | zero => exact ⟨w0, ρ0, fun _ _ _ => rfl, fun _ _ => rfl, hρ0_end, htr0⟩
     | succ d =>
       rcases (coarsen_span hT hblocks 0 d).1 with ⟨W, hW⟩
-      have h12 : 0 ≤ T 0 := Nat.zero_le _
-      have h23 : T 0 ≤ T (d + 1) := Nat.le_of_lt (hT 0 (d + 1) (Nat.zero_lt_succ d))
+      have h23 : T 0 < T (d + 1) := hT 0 (d + 1) (Nat.zero_lt_succ d)
       have hsegW := segRun_weaken_needF (hW.2 ⟨0, Nat.zero_lt_succ _⟩)
       rw [Nat.zero_add] at hsegW
-      refine ⟨fun i t => if t < T 0 then w0 i t else W ⟨0, Nat.zero_lt_succ _⟩ i t,
-        fun t ht i => by simp [ht], segRun_append h12 h23 hseg0 hsegW⟩
+      rcases hsegW with ⟨ρW, hρW_start, hρW_end, htrW, _⟩
+      let w0' : Fin qs.length → Nat → Γ :=
+        fun i t => if t < T 0 then w0 i t else W ⟨0, Nat.zero_lt_succ _⟩ i t
+      let ρ0' : Nat → Q := fun t => if t < T 0 then ρ0 t else ρW t
+      refine ⟨w0', ρ0', fun t ht i => by simp [w0', ht], fun t ht => ?_, ?_, fun t ht => ?_⟩
+      · dsimp only [ρ0']
+        by_cases hlt : t < T 0
+        · rw [ite_eq_left hlt]
+        · have heq : t = T 0 := by omega
+          rw [ite_eq_right hlt, heq, hρW_start, hρ0_end]
+      · dsimp only [ρ0']
+        have hnot : ¬ (T (d + 1) < T 0) := by omega
+        rw [ite_eq_right hnot, hρW_end]
+      · dsimp only [ρ0', w0']
+        by_cases hlt : t < T 0
+        · have hw : (fun i => if t < T 0 then w0 i t else W ⟨0, Nat.zero_lt_succ _⟩ i t) =
+              (fun i => w0 i t) := funext fun i => by rw [ite_eq_left hlt]
+          rw [ite_eq_left hlt, hw]
+          by_cases hlt1 : t + 1 < T 0
+          · rw [ite_eq_left hlt1]; exact htr0 t hlt
+          · have heq : t + 1 = T 0 := by omega
+            rw [ite_eq_right hlt1, heq, hρW_start, ← hρ0_end, ← heq]
+            exact htr0 t hlt
+        · have hw : (fun i => if t < T 0 then w0 i t else W ⟨0, Nat.zero_lt_succ _⟩ i t) =
+              (fun i => W ⟨0, Nat.zero_lt_succ _⟩ i t) := funext fun i => by rw [ite_eq_right hlt]
+          have hnot1 : ¬ (t + 1 < T 0) := by omega
+          rw [ite_eq_right hlt, ite_eq_right hnot1, hw]
+          exact htrW t (by omega) ht
   constructor
   · refine ⟨?_, hExt⟩
-    rcases hpref with ⟨q0, w0, hinit, hseg0⟩
-    rcases hExt q0 w0 hinit hseg0 with ⟨w0', _, hseg0'⟩
-    exact ⟨q0, w0', hinit, hseg0'⟩
+    rcases hpref with ⟨q0, w0, hinit, ρ0, hρ0_0, hρ0_end, htr0, _⟩
+    rcases hExt w0 ρ0 (hρ0_0 ▸ hinit) hρ0_end (fun t ht => htr0 t (Nat.zero_le t) ht) with
+      ⟨w0', ρ0', _, hρ0_ag, hρ0'_end, htr0'⟩
+    exact ⟨q0, w0', hinit, ρ0', (hρ0_ag 0 (Nat.zero_le _)).trans hρ0_0, hρ0'_end,
+      fun t _ ht => htr0' t ht, fun hf => nomatch hf⟩
   · intro a
     have hlt : sub' a < sub' (a + 1) := hsub' a (a + 1) (Nat.lt_succ_self a)
     have hdiff : sub' a + (sub' (a + 1) - sub' a - 1) + 1 = sub' (a + 1) := by omega
