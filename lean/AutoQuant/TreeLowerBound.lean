@@ -22,14 +22,14 @@ and **Appendix A.1–A.4 / Lemma 27**:
      validity strictly from Level-`(k+1)` validity + 9-state carry DTA + endpoints + `¬StockBadSucc`.
 3. **Space-Bounded ATM & Exact Bottom-Up 3-Cell Checker `D↑TA` (Appendix A.3)**:
    - `SpaceATM`, `ATMCompTree`, `AcceptingCompTree`, and exact deterministic bottom-up
-     configuration checker `cfgDTARun` / `cfgRootAccepts` (handling `wait → atBullet → done`,
+     configuration checker `cfgDTARun` / `cfgRootExport` (handling `wait → atBullet → done`,
      cell-0 `⊢` wall boundary check, `hd` uniqueness + control-type match, and `tag = acc` skip),
-     with exact soundness/completeness (`cfgRootAccepts_iff`).
+     with exact soundness/completeness (`cfgRootExport_eq_some_iff`).
 4. **Decorated Trees, Witness Trees, Non-Circular Global Soundness (`lem:tree-global-sound`),
    End-to-End Theorem 3 (`theorem3_succinct_bglz_iff`), and Pure `Σ_n[∃^ram]` Transfer**:
    - `DecTree` (binary skeleton `a`/`c` with locked `δ_t(u)`), `WitTree` (expanding `∘`-slots on
      frontier subtrees `t ↓ u` without altering `δ_t(u)`), and `NoBug`.
-   - `ac_subset_a_strict_aCount`: strict monotonicity `ac(s) ⊆ a(t) → s.aCount < t.aCount`.
+   - `acSubsetA_aCount_lt`: strict monotonicity `ac(s) ⊆ a(t) → s.aCount < t.aCount`.
    - `lemma27_global_soundness`: full 5-step non-circular proof from an infinite clique to a
      global `AcceptingCompTree`.
    - `theorem3_succinct_bglz_iff`: exact equivalence between ATM acceptance in space
@@ -2048,7 +2048,7 @@ def CompWit.rootWCells {k : Nat} : CompWit k → List (Bool × StockTree k)
     with expected counter tree `Iv` (checking `cfgRootExport`, Level-`1..k+1` local syn & adj,
     and Level-`(k+1)` counter copying clauses (ii)–(iv) — returning exported `•`-symbol!). -/
 def CompChecked {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    (M : SpaceATM Q A) (m k : Nat) (Iv : StockTree k) :
+    (M : SpaceATM Q A) (m k : Nat) :
     CandCompTree Q A k → CompWit k → Option (ExtSym Q A) → Prop
   | .accLeaf cs, .accLeaf ws, some bul =>
     cs.length = ws.length ∧ 0 < cs.length ∧
@@ -2061,8 +2061,7 @@ def CompChecked {Q A : Type} [DecidableEq Q] [DecidableEq A]
     (∀ hl : cs.length - 1 < cs.length,
       ∀ j (hj : j < (stockBits (cs[cs.length - 1]).2).length), (stockBits (cs[cs.length - 1]).2)[j] = true) ∧
     (∀ p (hp : p + 1 < cs.length), ¬ StockBadSucc (cs[p]'(by omega)).2 (cs[p + 1]).2) ∧
-    -- Copy clauses (ii), (iii), (iv): `I_0 = Iv`, `I_p = I_{p+1}`, and `•`-cell has `I_p = A_p`
-    (∀ h0 : 0 < ws.length, ¬ StockNeq Iv (ws[0]'h0).2) ∧
+    -- Local copy clauses (iii) & (iv): `I_p = I_{p+1}` and `•`-cell has `I_p = A_p`
     (∀ p (hp : p + 1 < ws.length), ¬ StockNeq (ws[p]'(by omega)).2 (ws[p + 1]).2) ∧
     (∀ p (hp : p < cs.length) (hpw : p < ws.length), (ws[p]'hpw).1 = true → ¬ StockNeq (ws[p]'hpw).2 (cs[p]).2) ∧
     -- Exact bottom-up 3-cell DTA accepts and exports `bul`
@@ -2079,13 +2078,12 @@ def CompChecked {Q A : Type} [DecidableEq Q] [DecidableEq A]
       (∀ hl : cs.length - 1 < cs.length,
         ∀ j (hj : j < (stockBits (cs[cs.length - 1]).2).length), (stockBits (cs[cs.length - 1]).2)[j] = true) ∧
       (∀ p (hp : p + 1 < cs.length), ¬ StockBadSucc (cs[p]'(by omega)).2 (cs[p + 1]).2) ∧
-      (∀ h0 : 0 < ws.length, ¬ StockNeq Iv (ws[0]'h0).2) ∧
       (∀ p (hp : p + 1 < ws.length), ¬ StockNeq (ws[p]'(by omega)).2 (ws[p + 1]).2) ∧
       (∀ p (hp : p < cs.length) (hpw : p < ws.length), (ws[p]'hpw).1 = true → ¬ StockNeq (ws[p]'hpw).2 (cs[p]).2) ∧
       -- Clause (iii) parent-to-child copy: last cell `I_cell` copied to child's first cell `I_cell`
       (∀ hl : ws.length - 1 < ws.length, ∀ h0 : 0 < w1.rootWCells.length,
         ¬ StockNeq (ws[ws.length - 1]'hl).2 (w1.rootWCells[0]'h0).2) ∧
-      CompChecked M m k Iv c1 w1 (some bul1) ∧
+      CompChecked M m k c1 w1 (some bul1) ∧
       cfgRootExport M tag (some bul1) none
         (cfgDTARun M tag (some bul1) none (List.zipWith (fun c w => (c.1, w.1)) cs ws)) = some bul
   | .univNode cs c1 c2, .univNode ws w1 w2, some bul =>
@@ -2098,15 +2096,14 @@ def CompChecked {Q A : Type} [DecidableEq Q] [DecidableEq A]
       (∀ hl : cs.length - 1 < cs.length,
         ∀ j (hj : j < (stockBits (cs[cs.length - 1]).2).length), (stockBits (cs[cs.length - 1]).2)[j] = true) ∧
       (∀ p (hp : p + 1 < cs.length), ¬ StockBadSucc (cs[p]'(by omega)).2 (cs[p + 1]).2) ∧
-      (∀ h0 : 0 < ws.length, ¬ StockNeq Iv (ws[0]'h0).2) ∧
       (∀ p (hp : p + 1 < ws.length), ¬ StockNeq (ws[p]'(by omega)).2 (ws[p + 1]).2) ∧
       (∀ p (hp : p < cs.length) (hpw : p < ws.length), (ws[p]'hpw).1 = true → ¬ StockNeq (ws[p]'hpw).2 (cs[p]).2) ∧
       (∀ hl : ws.length - 1 < ws.length, ∀ h0 : 0 < w1.rootWCells.length,
         ¬ StockNeq (ws[ws.length - 1]'hl).2 (w1.rootWCells[0]'h0).2) ∧
       (∀ hl : ws.length - 1 < ws.length, ∀ h0 : 0 < w2.rootWCells.length,
         ¬ StockNeq (ws[ws.length - 1]'hl).2 (w2.rootWCells[0]'h0).2) ∧
-      CompChecked M m k Iv c1 w1 (some bul1) ∧
-      CompChecked M m k Iv c2 w2 (some bul2) ∧
+      CompChecked M m k c1 w1 (some bul1) ∧
+      CompChecked M m k c2 w2 (some bul2) ∧
       cfgRootExport M .univ (some bul1) (some bul2)
         (cfgDTARun M .univ (some bul1) (some bul2) (List.zipWith (fun c w => (c.1, w.1)) cs ws)) = some bul
   | _, _, _ => False
@@ -2183,19 +2180,22 @@ theorem zipWith_fst_eq {α β γ : Type u} (l1 : List (α × β)) (l2 : List (Bo
   · simp [hlen]
   · intro i hi1 hi2; simp
 
-/-- **Lemma 27 Steps 2 & 4 (Cell-Specific Certification)**:
-    Whenever `Iv.Valid m` and `CompChecked M m k Iv τ ω (some bul)` holds, `τ.eraseAddrs`
+/-- **Lemma 27 Steps 2 & 4 (Cell-Specific Certification via Strictly Local Clause (ii)/(iii) Propagation)**:
+    Whenever `Iv.Valid m`, the root configuration's first cell matches `Iv` (Clause (ii)), and
+    the purely local `CompChecked M m k τ ω (some bul)` holds (propagating `I_cell` across
+    adjacent cells and parent-to-child configuration edges via Clause (iii)), `τ.eraseAddrs`
     satisfies `ValidCompAtCell M (towerN m (k + 1)) (stockVal Iv) _ τ.eraseAddrs`, AND
     `bul = (τ.eraseAddrs.rootCfg)[stockVal Iv]`! -/
 theorem compChecked_sound {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    (M : SpaceATM Q A) (m k : Nat) (Iv : StockTree k) (hIv : StockValid m Iv) :
-    ∀ (τ : CandCompTree Q A k) (ω : CompWit k) (bul : ExtSym Q A),
-      CompChecked M m k Iv τ ω (some bul) →
+    (M : SpaceATM Q A) (m k : Nat) :
+    ∀ (τ : CandCompTree Q A k) (ω : CompWit k) (Iv : StockTree k) (hIv : StockValid m Iv) (bul : ExtSym Q A),
+      (∀ h0 : 0 < ω.rootWCells.length, ¬ StockNeq Iv (ω.rootWCells[0]'h0).2) →
+      CompChecked M m k τ ω (some bul) →
       ValidCompAtCell M (towerN m (k + 1)) (stockVal Iv) (stockVal_lt_of_valid hIv) τ.eraseAddrs ∧
       ∃ hlt : stockVal Iv < τ.eraseAddrs.rootCfg.length, τ.eraseAddrs.rootCfg[stockVal Iv]'hlt = bul := by
   let N := towerN m (k + 1)
-  have hp0 : stockVal Iv < N := stockVal_lt_of_valid hIv
-  have hSpine : ∀ (cs : List (ExtSym Q A × StockTree k)) (ws : List (Bool × StockTree k))
+  have hSpine : ∀ (Iv : StockTree k) (hIv : StockValid m Iv)
+      (cs : List (ExtSym Q A × StockTree k)) (ws : List (Bool × StockTree k))
       (tag : MoveTag) (c1 c2 : Option (ExtSym Q A)) (bul : ExtSym Q A),
       cs.length = ws.length → 0 < cs.length →
       (∀ p (hp : p < cs.length) (hpw : p < ws.length),
@@ -2213,8 +2213,10 @@ theorem compChecked_sound {Q A : Type} [DecidableEq Q] [DecidableEq A]
       cs.length = N ∧ ValidCfgHead M tag (cs.map Prod.fst) ∧
       (∀ hl : stockVal Iv < (cs.map Prod.fst).length, (cs.map Prod.fst)[stockVal Iv]'hl = bul) ∧
       check3CellRule M tag c1 c2
-        (cfgLeft (cs.map Prod.fst) (stockVal Iv)) bul (cfgRight (cs.map Prod.fst) (stockVal Iv)) = true := by
-    intro cs ws tag c1 c2 bul hlen hpos hloc h0 hLast hAdj hI0 hIadj hIbul hdta
+        (cfgLeft (cs.map Prod.fst) (stockVal Iv)) bul (cfgRight (cs.map Prod.fst) (stockVal Iv)) = true ∧
+      (∀ hl : ws.length - 1 < ws.length,
+        StockValid m (ws[ws.length - 1]'hl).2 ∧ stockVal (ws[ws.length - 1]'hl).2 = stockVal Iv) := by
+    intro Iv hIv cs ws tag c1 c2 bul hlen hpos hloc h0 hLast hAdj hI0 hIadj hIbul hdta
     have hVc : ∀ p (hp : p < cs.length), StockValid m (cs[p]).2 :=
       fun p hp => stockValid_of_localSyn_allAdj (hloc p hp (by omega)).1 (hloc p hp (by omega)).2.1
     have hVw : ∀ p (hp : p < ws.length), StockValid m (ws[p]).2 :=
@@ -2242,55 +2244,86 @@ theorem compChecked_sound {Q A : Type} [DecidableEq Q] [DecidableEq A]
       rw [hIval p hpws, hAval p hpcs] at heq
       exact heq.symm
     subst hpeq
-    refine ⟨hclen, hVhd, fun _ => ?_, hchk⟩
+    refine ⟨hclen, hVhd, fun _ => ?_, hchk, fun hl => ⟨hVw (ws.length - 1) hl, hIval (ws.length - 1) hl⟩⟩
     simp [hcur]
   intro τ
   induction τ with
   | accLeaf cs =>
-    intro ω bul hchk
+    intro ω Iv hIv bul hRoot hchk
+    have hp0 : stockVal Iv < N := stockVal_lt_of_valid hIv
     cases ω with
     | accLeaf ws =>
-      rcases hchk with ⟨hlen, hpos, hloc, h0, hLast, hAdj, hI0, hIadj, hIbul, hdta⟩
-      rcases hSpine cs ws .acc none none bul hlen hpos hloc h0 hLast hAdj hI0 hIadj hIbul hdta with
-        ⟨hclen, hVhd, hbul, _⟩
+      rcases hchk with ⟨hlen, hpos, hloc, h0, hLast, hAdj, hIadj, hIbul, hdta⟩
+      rcases hSpine Iv hIv cs ws .acc none none bul hlen hpos hloc h0 hLast hAdj hRoot hIadj hIbul hdta with
+        ⟨hclen, hVhd, hbul, _, _⟩
       exact ⟨⟨by simp [hclen, N], hVhd⟩,
         ⟨by simp [CandCompTree.eraseAddrs, ATMCompTree.rootCfg, hclen, hp0], hbul _⟩⟩
     | exNode _ _ => exact nomatch hchk
     | univNode _ _ _ => exact nomatch hchk
   | exNode isTwo cs c1 ih1 =>
-    intro ω bul hchk
+    intro ω Iv hIv bul hRoot hchk
+    have hp0 : stockVal Iv < N := stockVal_lt_of_valid hIv
     cases ω with
     | accLeaf _ => exact nomatch hchk
     | univNode _ _ _ => exact nomatch hchk
     | exNode ws w1 =>
-      rcases hchk with ⟨bul1, hlen, hpos, hloc, h0, hLast, hAdj, hI0, hIadj, hIbul, _, hsub1, hdta⟩
+      rcases hchk with ⟨bul1, hlen, hpos, hloc, h0, hLast, hAdj, hIadj, hIbul, hP2C1, hsub1, hdta⟩
       let tag := if isTwo then MoveTag.ex2 else MoveTag.ex1
-      rcases hSpine cs ws tag (some bul1) none bul hlen hpos hloc h0 hLast hAdj hI0 hIadj hIbul hdta with
-        ⟨hclen, hVhd, hbul, hrule⟩
-      rcases ih1 w1 bul1 hsub1 with ⟨hV1, hlt1, hbul1⟩
+      rcases hSpine Iv hIv cs ws tag (some bul1) none bul hlen hpos hloc h0 hLast hAdj hRoot hIadj hIbul hdta with
+        ⟨hclen, hVhd, hbul, hrule, hLastW⟩
+      have hl : ws.length - 1 < ws.length := by omega
+      rcases hLastW hl with ⟨hIv1, hVal1⟩
+      rcases ih1 w1 (ws[ws.length - 1]'hl).2 hIv1 bul1 (hP2C1 hl) hsub1 with ⟨hV1Raw, hlt1Raw, hbul1Raw⟩
+      have hV1 : ValidCompAtCell M N (stockVal Iv) hp0 c1.eraseAddrs :=
+        validCompAtCell_congr (stockVal_lt_of_valid hIv1) hp0 hVal1 hV1Raw
+      have hbul1 : ∀ h1 : stockVal Iv < c1.eraseAddrs.rootCfg.length,
+          c1.eraseAddrs.rootCfg[stockVal Iv]'h1 = bul1 := by
+        intro h1
+        have hidx : c1.eraseAddrs.rootCfg[stockVal (ws[ws.length - 1]'hl).2]'hlt1Raw =
+            c1.eraseAddrs.rootCfg[stockVal Iv]'h1 := by simp [hVal1]
+        rw [← hidx]; exact hbul1Raw
       have hstep : bul1 = M.localNext tag
           (cfgLeft (cs.map Prod.fst) (stockVal Iv)) bul (cfgRight (cs.map Prod.fst) (stockVal Iv)) false := by
         cases isTwo <;> dsimp only [tag, check3CellRule] at hrule ⊢ <;> simpa using hrule
       refine ⟨⟨by simp [hclen, N], hVhd, hV1, fun hc h1 => ?_⟩,
         ⟨by simp [CandCompTree.eraseAddrs, ATMCompTree.rootCfg, hclen, hp0], hbul _⟩⟩
-      rw [hbul1, hstep, hbul hc]
+      rw [hbul1 h1, hstep, hbul hc]
   | univNode cs c1 c2 ih1 ih2 =>
-    intro ω bul hchk
+    intro ω Iv hIv bul hRoot hchk
+    have hp0 : stockVal Iv < N := stockVal_lt_of_valid hIv
     cases ω with
     | accLeaf _ => exact nomatch hchk
     | exNode _ _ => exact nomatch hchk
     | univNode ws w1 w2 =>
-      rcases hchk with ⟨bul1, bul2, hlen, hpos, hloc, h0, hLast, hAdj, hI0, hIadj, hIbul, _, _, hsub1, hsub2, hdta⟩
-      rcases hSpine cs ws .univ (some bul1) (some bul2) bul hlen hpos hloc h0 hLast hAdj hI0 hIadj hIbul hdta with
-        ⟨hclen, hVhd, hbul, hrule⟩
-      rcases ih1 w1 bul1 hsub1 with ⟨hV1, hlt1, hbul1⟩
-      rcases ih2 w2 bul2 hsub2 with ⟨hV2, hlt2, hbul2⟩
+      rcases hchk with ⟨bul1, bul2, hlen, hpos, hloc, h0, hLast, hAdj, hIadj, hIbul, hP2C1, hP2C2, hsub1, hsub2, hdta⟩
+      rcases hSpine Iv hIv cs ws .univ (some bul1) (some bul2) bul hlen hpos hloc h0 hLast hAdj hRoot hIadj hIbul hdta with
+        ⟨hclen, hVhd, hbul, hrule, hLastW⟩
+      have hl : ws.length - 1 < ws.length := by omega
+      rcases hLastW hl with ⟨hIv1, hVal1⟩
+      rcases ih1 w1 (ws[ws.length - 1]'hl).2 hIv1 bul1 (hP2C1 hl) hsub1 with ⟨hV1Raw, hlt1Raw, hbul1Raw⟩
+      rcases ih2 w2 (ws[ws.length - 1]'hl).2 hIv1 bul2 (hP2C2 hl) hsub2 with ⟨hV2Raw, hlt2Raw, hbul2Raw⟩
+      have hV1 : ValidCompAtCell M N (stockVal Iv) hp0 c1.eraseAddrs :=
+        validCompAtCell_congr (stockVal_lt_of_valid hIv1) hp0 hVal1 hV1Raw
+      have hV2 : ValidCompAtCell M N (stockVal Iv) hp0 c2.eraseAddrs :=
+        validCompAtCell_congr (stockVal_lt_of_valid hIv1) hp0 hVal1 hV2Raw
+      have hbul1 : ∀ h1 : stockVal Iv < c1.eraseAddrs.rootCfg.length,
+          c1.eraseAddrs.rootCfg[stockVal Iv]'h1 = bul1 := by
+        intro h1
+        have hidx : c1.eraseAddrs.rootCfg[stockVal (ws[ws.length - 1]'hl).2]'hlt1Raw =
+            c1.eraseAddrs.rootCfg[stockVal Iv]'h1 := by simp [hVal1]
+        rw [← hidx]; exact hbul1Raw
+      have hbul2 : ∀ h2 : stockVal Iv < c2.eraseAddrs.rootCfg.length,
+          c2.eraseAddrs.rootCfg[stockVal Iv]'h2 = bul2 := by
+        intro h2
+        have hidx : c2.eraseAddrs.rootCfg[stockVal (ws[ws.length - 1]'hl).2]'hlt2Raw =
+            c2.eraseAddrs.rootCfg[stockVal Iv]'h2 := by simp [hVal1]
+        rw [← hidx]; exact hbul2Raw
       dsimp only [check3CellRule] at hrule
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hrule
       refine ⟨⟨by simp [hclen, N], hVhd, hV1, hV2, fun hc h1 h2 => ⟨?_, ?_⟩⟩,
         ⟨by simp [CandCompTree.eraseAddrs, ATMCompTree.rootCfg, hclen, hp0], hbul _⟩⟩
-      · rw [hbul1, hrule.1, hbul hc]
-      · rw [hbul2, hrule.2, hbul hc]
+      · rw [hbul1 h1, hrule.1, hbul hc]
+      · rw [hbul2 h2, hrule.2, hbul hc]
 
 /-- Build a canonical `CandCompTree` (with valid Level-`(k+1)` addresses `0..N-1`) from a plain
     `ATMCompTree` of cell length `N = towerN m (k + 1)` (used for completeness). -/
@@ -2320,7 +2353,7 @@ def mkCompWit {Q A : Type} {k : Nat} (N p0 : Nat) (Iv : StockTree k) : ATMCompTr
 theorem compChecked_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
     (M : SpaceATM Q A) (m k : Nat) (hm : 0 < m) (p0 : Nat) (hp0 : p0 < towerN m (k + 1)) :
     ∀ (τ : ATMCompTree Q A) (hV : M.ValidCompTree (towerN m (k + 1)) τ),
-      CompChecked M m k (mkValidStockTree m k p0 hp0)
+      CompChecked M m k
         (attachAddrs m k hm τ) (mkCompWit (towerN m (k + 1)) p0 (mkValidStockTree m k p0 hp0) τ)
         (some (τ.rootCfg[p0]'(by cases τ with
           | accLeaf _ => exact hV.1.symm ▸ hp0
@@ -2345,7 +2378,6 @@ theorem compChecked_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
       (∀ hl : cs.length - 1 < cs.length,
         ∀ j (hj : j < (stockBits (cs[cs.length - 1]).2).length), (stockBits (cs[cs.length - 1]).2)[j] = true) ∧
       (∀ p (hp : p + 1 < cs.length), ¬ StockBadSucc (cs[p]'(by omega)).2 (cs[p + 1]).2) ∧
-      (∀ h0 : 0 < ws.length, ¬ StockNeq Iv (ws[0]'h0).2) ∧
       (∀ p (hp : p + 1 < ws.length), ¬ StockNeq (ws[p]'(by omega)).2 (ws[p + 1]).2) ∧
       (∀ p (hp : p < cs.length) (hpw : p < ws.length), (ws[p]'hpw).1 = true → ¬ StockNeq (ws[p]'hpw).2 (cs[p]).2) ∧
       cfgRootExport M tag c1 c2
@@ -2365,7 +2397,7 @@ theorem compChecked_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
         have hpN : p < N := by omega
         simp [cs, hcs_at p hpN]
     refine ⟨by omega, by omega, fun p hp _hpw => ?_, fun _ => ?_, fun _ => ?_,
-      fun p hp => ?_, fun _ => ?_, fun p hp => ?_, fun p hp _hpw hbt => ?_, ?_⟩
+      fun p hp => ?_, fun p hp => ?_, fun p hp _hpw hbt => ?_, ?_⟩
     · have hpN : p < N := by omega
       rw [hcs_at p hpN, hws_at p hpN]
       have hsp := mkValidStockTree_spec m k p hpN
@@ -2386,8 +2418,6 @@ theorem compChecked_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
       rw [hcs_at p hp1, hcs_at (p + 1) hp2]
       have h1 := mkValidStockTree_spec m k p hp1; have h2 := mkValidStockTree_spec m k (p + 1) hp2
       rw [(lemma18_stockmeyer_local m h1.1 h2.1).2.2.1, h1.2, h2.2]; simp
-    · rw [hws_at 0 hNpos]
-      rw [(lemma18_stockmeyer_local m hIvSpec.1 hIvSpec.1).1]; simp
     · rw [hws_at p (by omega), hws_at (p + 1) (by omega)]
       rw [(lemma18_stockmeyer_local m hIvSpec.1 hIvSpec.1).1]; simp
     · have hpN : p < N := by omega
@@ -2417,8 +2447,8 @@ theorem compChecked_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
       have hs := hstep p0 hp0 (by omega) (by omega)
       cases isTwo <;> dsimp only [tag, check3CellRule] <;> simp [hs]
     rcases hSpineCompl cfg tag (some (c1.rootCfg[p0]'(by omega))) none hlen hVhd hrule with
-      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
-    refine ⟨c1.rootCfg[p0]'(by omega), h1, h2, h3, h4, h5, h6, h7, h8, h9, fun hl h0 => ?_, ih1 hV1, h10⟩
+      ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
+    refine ⟨c1.rootCfg[p0]'(by omega), h1, h2, h3, h4, h5, h6, h7, h8, fun hl h0 => ?_, ih1 hV1, h9⟩
     have hw0 : ((mkCompWit N p0 Iv c1).rootWCells[0]'h0).2 = Iv := by
       cases c1 <;> simp [mkCompWit, CompWit.rootWCells]
     simp only [List.getElem_map, List.getElem_finRange]
@@ -2433,9 +2463,9 @@ theorem compChecked_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
       have hs := hstep p0 hp0 (by omega) (by omega) (by omega)
       dsimp only [check3CellRule]; simp [hs.1, hs.2]
     rcases hSpineCompl cfg .univ (some (c1.rootCfg[p0]'(by omega))) (some (c2.rootCfg[p0]'(by omega)))
-        hlen hVhd hrule with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+        hlen hVhd hrule with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
     refine ⟨c1.rootCfg[p0]'(by omega), c2.rootCfg[p0]'(by omega),
-      h1, h2, h3, h4, h5, h6, h7, h8, h9, fun hl h0 => ?_, fun hl h0 => ?_, ih1 hV1, ih2 hV2, h10⟩
+      h1, h2, h3, h4, h5, h6, h7, h8, fun hl h0 => ?_, fun hl h0 => ?_, ih1 hV1, ih2 hV2, h9⟩
     · have hw0 : ((mkCompWit N p0 Iv c1).rootWCells[0]'h0).2 = Iv := by
         cases c1 <;> simp [mkCompWit, CompWit.rootWCells]
       simp only [List.getElem_map, List.getElem_finRange]
@@ -2547,8 +2577,9 @@ inductive WitTree (k : Nat) where
 
 /-- Frontier subtree checker: verifies `I_v` local syntax & validity, left-child copy
     (`I_{v·1} = I_v`), right-child modular increment (`I_{v·2} = (I_v + 1) mod N`),
-    root configuration of `δ_t(v)` (`initCfg`), and `CompChecked M m k I_v (δ_t(v)) ω`
-    at EVERY `a`-node `v` inside `t ↓ u`! -/
+    root configuration of `δ_t(v)` (`initCfg`), Clause (ii) linking `I_v` ONLY to the root
+    configuration's first cell, and strictly local `CompChecked M m k (δ_t(v)) ω` (propagating
+    `I_cell` via Clause (iii)) at EVERY `a`-node `v` inside `t ↓ u`! -/
 def SubNoBug {Q A : Type} [DecidableEq Q] [DecidableEq A]
     (M : SpaceATM Q A) (w : List A) (m k : Nat) :
     DecTree Q A k → SubWit k → Prop
@@ -2557,8 +2588,10 @@ def SubNoBug {Q A : Type} [DecidableEq Q] [DecidableEq A]
     StockLocalSyn m Iv ∧ StockAllAdjNoBug Iv ∧
     -- Root configuration accepted by the `(m + 1)`-state bottom-up reverse DFA (Appendix A.2)!
     initDFARun M w (τ.rootCells.map Prod.fst) = some ⟨0, Nat.zero_lt_succ _⟩ ∧
-    -- `CompChecked` holds on `τ` with witness `ω` and counter `Iv`
-    (∃ bul, CompChecked M m k Iv τ ω (some bul)) ∧
+    -- Copy clause (ii): local link from `Iv` at `v·4` ONLY to the root configuration's first cell
+    (∀ h0 : 0 < ω.rootWCells.length, ¬ StockNeq Iv (ω.rootWCells[0]'h0).2) ∧
+    -- Purely local `CompChecked` holds on `τ` with witness `ω` (propagating via Clause (iii))
+    (∃ bul, CompChecked M m k τ ω (some bul)) ∧
     -- Copy clause (i): if left child is an `a`-node, `I_{v·1} = I_v`
     (match tl, wl with
      | .nodeA _ _ _, .nodeA _ _ Il _ => ¬ StockNeq Iv Il
@@ -2629,12 +2662,12 @@ theorem subNoBug_counter_and_cert {Q A : Type} [DecidableEq Q] [DecidableEq A]
     subst ht; subst hw
     simp only [DecTree.subtreeAt?, Option.some.injEq, DecTree.nodeA.injEq] at hsub
     rcases hsub with ⟨_, _, rfl⟩
-    rcases hSub with ⟨hSyn, hAdj, hInitDFA, ⟨bul, hChk⟩, _, _, _, _⟩
+    rcases hSub with ⟨hSyn, hAdj, hInitDFA, hRootCopy, ⟨bul, hChk⟩, _, _, _, _⟩
     have hV : StockValid m Iu := stockValid_of_localSyn_allAdj hSyn hAdj
     have hlt := stockVal_lt_of_valid hV
     have hmod : (stockVal Iu + ([] : List Bool).count true) % towerN m (k + 1) = stockVal Iu := by
       simp [Nat.mod_eq_of_lt hlt]
-    have hS := (compChecked_sound M m k Iu hV τ ω bul hChk).1
+    have hS := (compChecked_sound M m k τ ω Iu hV bul hRootCopy hChk).1
     have hRootLen : (τ.rootCells.map Prod.fst).length = towerN m (k + 1) := by
       rw [← CandCompTree.rootCfg_eraseAddrs]
       cases hτ : τ.eraseAddrs <;> rw [hτ] at hS <;> exact hS.1
@@ -2647,7 +2680,7 @@ theorem subNoBug_counter_and_cert {Q A : Type} [DecidableEq Q] [DecidableEq A]
   | cons dir rest ih =>
     intro tl tr τ wl wr Iu ω hSub ht hw vL vR τv hsub
     subst ht; subst hw
-    rcases hSub with ⟨hSyn, hAdj, _, _, hLeftEq, hRightInc, hSubL, hSubR⟩
+    rcases hSub with ⟨hSyn, hAdj, _, _, _, hLeftEq, hRightInc, hSubL, hSubR⟩
     have hVu : StockValid m Iu := stockValid_of_localSyn_allAdj hSyn hAdj
     cases dir with
     | false =>
@@ -2861,8 +2894,14 @@ theorem subNoBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
     have hrootDFA : initDFARun M w ((attachAddrs m k hm τ).rootCells.map Prod.fst) = some ⟨0, Nat.zero_lt_succ _⟩ :=
       (initDFARun_accepts_iff M w m N hm hwLen hDisj _
         (by rw [hroot]; simp [SpaceATM.initCfg]) (le_towerN_succ m k)).mpr hroot
+    have hrootCopy : ∀ h0 : 0 < (mkCompWit N cur Iv τ).rootWCells.length,
+        ¬ StockNeq Iv ((mkCompWit N cur Iv τ).rootWCells[0]'h0).2 := by
+      intro h0
+      have hw0 : ((mkCompWit N cur Iv τ).rootWCells[0]'h0).2 = Iv := by
+        cases τ <;> simp [mkCompWit, CompWit.rootWCells]
+      rw [hw0, (lemma18_stockmeyer_local m hIvSpec.1 hIvSpec.1).1]; simp
     refine ⟨stockLocalSyn_of_valid hm hIvSpec.1, stockAllAdjNoBug_of_valid hIvSpec.1,
-      hrootDFA, ⟨_, compChecked_complete M m k hm cur hcur τ hAcc.2⟩, ?_, ?_,
+      hrootDFA, hrootCopy, ⟨_, compChecked_complete M m k hm cur hcur τ hAcc.2⟩, ?_, ?_,
       ih cur hcur, ih ((cur + 1) % N) (Nat.mod_lt _ hNpos)⟩
     · cases d with
       | zero => trivial
@@ -2929,11 +2968,13 @@ theorem theorem3_succinct_bglz_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
     rcases lemma27_global_soundness M w m k hm hwLen hDisj tSeq hcl with ⟨_, _, _, τLock, _, _, hAcc⟩
     exact ⟨τLock.eraseAddrs, hAcc⟩
 
-/-- **Pure `Σ_n[∃^ram]` `S^∞`-Padding Transfer for Theorem 3 (`thm:tree-ramsey`, `thm:tree-threshold`)**:
-    Over the padded universe `DecTree × Nat` (where `NoBug` ignores the `Nat` copy index),
-    replacing the inner `∃ z` by dummy `∃^ram z1, z2` produces ZERO fake cliques (because
-    `noBug_aCount_lt` forces strict monotonicity of `aCount`) and remains strictly equivalent
-    to ATM acceptance in space `towerN m (k + 1)`! -/
+/-- **Outer-Witness `S^∞`-Padding Transfer for Theorem 3 (`thm:tree-ramsey`, `thm:tree-threshold`)**:
+    Over the two-sorted padded domains `DecTree × Nat` and `WitTree × Nat` (where `NoBug`
+    ignores the `Nat` copy index), replacing the outer `∃ z` by dummy `∃^ram z1, z2` produces
+    ZERO fake cliques (because `noBug_aCount_lt` forces strict monotonicity of `aCount`) and
+    remains strictly equivalent to ATM acceptance in space `towerN m (k + 1)`!
+    (Single-sorted arbitrary-alternation `S^∞/S^{\mathfrak{c}}` padding over `Formula` ASTs is
+    mechanized separately as `pad_irreflRamsey_iff` in `ReductionsAndNonInj.lean`.) -/
 theorem theorem3_pure_ramsey_pad_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
     (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
     (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) :

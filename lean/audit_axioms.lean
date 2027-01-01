@@ -48,6 +48,10 @@ def auditAll : CoreM Unit := do
 #print axioms AutoQuant.rawCombNBTA_exists_iff_clique
 #print axioms AutoQuant.combStateList_nodup
 #print axioms AutoQuant.combHashTransList_nodup
+#print axioms AutoQuant.combNodeTransList_nodup
+#print axioms AutoQuant.combNodeTransList_complete
+#print axioms AutoQuant.combNodeTransList_sound
+#print axioms AutoQuant.combTransMatches_unique
 #print axioms AutoQuant.chainState_card_le
 #print axioms AutoQuant.ternary_counterexample_accepted
 #print axioms AutoQuant.ternaryDTA_has_ramsey

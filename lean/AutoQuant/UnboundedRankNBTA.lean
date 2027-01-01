@@ -14,7 +14,8 @@ cliques to binary branching:
 3. **Explicit polynomial size bounds** (zero `r_max`-exponential):
    - State list `combStateList`: exact length `(|Q| + 1)^4`.
    - `#`-transition list `combHashTransList`: exact length `2 * |Q|^2`.
-   - Symbol-transition candidate list `combNodeCandList`: exact length `(|Δ| + 1)^4`
+   - Symbol-transition list `combNodeTransList` (active 2nd component): exact length
+    `|Δ| · (|Δ| + 1)^3 ≤ (|Δ| + 1)^4`, `Nodup`, sound, complete, and uniquely determining `(a, b, st, ch)`
      (completely independent of `r_max`).
 4. **Soundness (`combNBTA_sound`)**: Any valid comb encoding accepted by `combNBTA M` generates
    an infinite directed clique `(t_j)_{j ≥ 0}` in `R(M)` (pairwise distinct and `M.Accepts (t_i ⊗ t_j)`
@@ -440,13 +441,15 @@ def CompStep {Γ : Type u} {rk : Γ → Nat} {Q : Type v} (M : SyncDTA Γ rk Q)
         if h : j.val < pairRk rk x y then qs j = some (sub ⟨j.val, h⟩) else qs j = none
 
 /-- One `r`-ary symbol transition of `combNBTA M` on `(a, b) ∈ Γ_⋄^2`,
-    sending ALL `r = pairRk rk a b` children simultaneously! -/
+    sending ALL `r = pairRk rk a b` children simultaneously (requiring an active second component
+    `st.2.1 = some _`, which fixes `(a, b)` and holds invariantly at every reachable comb node). -/
 def CombNodeStep {Γ : Type u} {rk : Γ → Nat} {Q : Type v} (M : SyncDTA Γ rk Q)
     (a b : Option Γ) (st : CombState Q) (ch : Fin (pairRk rk a b) → CombState Q) : Prop :=
   have hbb : pairRk rk b b ≤ pairRk rk a b := by dsimp only [pairRk]; omega
   have hab : pairRk rk a b ≤ pairRk rk a b := Nat.le_refl _
   have hnb : pairRk rk none b ≤ pairRk rk a b := by dsimp only [pairRk, optRk]; omega
   have hna : pairRk rk none a ≤ pairRk rk a b := by dsimp only [pairRk, optRk]; omega
+  st.2.1.isSome = true ∧
   CompStep M b b hbb st.1 (fun j => (ch j).1) ∧
   CompStep M a b hab st.2.1 (fun j => (ch j).2.1) ∧
   CompStep M none b hnb st.2.2.1 (fun j => (ch j).2.2.1) ∧
@@ -595,33 +598,224 @@ theorem combHashTransList_nodup {Q : Type v} [FinType Q] :
         (have hp := (Prod.mk.inj (Prod.mk.inj heq).1).1; exact hne (Option.some.inj hp)))
     FinType.nodup
 
-/-- Explicit finite enumeration of all symbol-transition candidate 4-tuples from `Δ`
-    (`none` = single inert `⊥`-transition, `some tr` = existing transition in `Δ`):
-    exact size `(|Δ| + 1)^4`, **completely independent of `r_max`**! -/
-def combNodeCandList {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+/-- Explicit finite enumeration of all symbol-transition 4-tuples from `Δ` with active 2nd component
+    (`none` = single inert `⊥`-transition on components 1, 3, 4; active `t2 ∈ Δ` on component 2
+    uniquely fixes `(a, b)`): exact size `|Δ| · (|Δ| + 1)^3 ≤ (|Δ| + 1)^4`, **independent of `r_max`**! -/
+def combNodeTransList {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
     (Δ : List (DTATrans Γ rk Q)) :
-    List (Option (DTATrans Γ rk Q) × Option (DTATrans Γ rk Q) ×
+    List (Option (DTATrans Γ rk Q) × DTATrans Γ rk Q ×
           Option (DTATrans Γ rk Q) × Option (DTATrans Γ rk Q)) :=
   let opts := none :: Δ.map some
   opts.flatMap fun t1 =>
-    opts.flatMap fun t2 =>
+    Δ.flatMap fun t2 =>
       opts.flatMap fun t3 =>
         opts.map fun t4 => (t1, t2, t3, t4)
 
-theorem combNodeCandList_length {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+theorem combNodeTransList_length {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
     (Δ : List (DTATrans Γ rk Q)) :
-    (combNodeCandList Δ).length = (Δ.length + 1) ^ 4 := by
-  dsimp only [combNodeCandList]
+    (combNodeTransList Δ).length = Δ.length * (Δ.length + 1) ^ 3 := by
+  dsimp only [combNodeTransList]
   let opts := none :: Δ.map some
   have hlen : opts.length = Δ.length + 1 := by simp [opts]
-  change (opts.flatMap fun t1 => opts.flatMap fun t2 => opts.flatMap fun t3 => opts.map fun t4 => (t1, t2, t3, t4)).length = _
-  rw [length_flatMap_const opts _ (opts.length * (opts.length * opts.length)) (fun _ =>
-    length_flatMap_const opts _ (opts.length * opts.length) (fun _ =>
+  change (opts.flatMap fun t1 => Δ.flatMap fun t2 => opts.flatMap fun t3 => opts.map fun t4 => (t1, t2, t3, t4)).length = _
+  rw [length_flatMap_const opts _ (Δ.length * (opts.length * opts.length)) (fun _ =>
+    length_flatMap_const Δ _ (opts.length * opts.length) (fun _ =>
       length_flatMap_const opts _ opts.length (fun _ => by simp)))]
   rw [hlen]
-  generalize Δ.length + 1 = n
-  have hpow : n ^ 4 = n * n * n * n := by simp [Nat.pow_succ, Nat.pow_zero]
-  rw [hpow, Nat.mul_assoc, Nat.mul_assoc]
+  generalize Δ.length = d
+  have hpow : (d + 1) ^ 3 = (d + 1) * ((d + 1) * (d + 1)) := by
+    simp [Nat.pow_succ, Nat.pow_zero, Nat.mul_assoc]
+  rw [hpow]
+  calc (d + 1) * (d * ((d + 1) * (d + 1)))
+      = ((d + 1) * d) * ((d + 1) * (d + 1)) := (Nat.mul_assoc _ _ _).symm
+    _ = (d * (d + 1)) * ((d + 1) * (d + 1)) := by rw [Nat.mul_comm (d + 1) d]
+    _ = d * ((d + 1) * ((d + 1) * (d + 1))) := Nat.mul_assoc _ _ _
+
+theorem combNodeTransList_length_le {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    (Δ : List (DTATrans Γ rk Q)) :
+    (combNodeTransList Δ).length ≤ (Δ.length + 1) ^ 4 := by
+  rw [combNodeTransList_length]
+  have hpow : (Δ.length + 1) ^ 4 = (Δ.length + 1) * (Δ.length + 1) ^ 3 := by
+    rw [Nat.pow_succ, Nat.mul_comm]
+  rw [hpow]
+  exact Nat.mul_le_mul_right _ (Nat.le_succ _)
+
+theorem combNodeTransList_nodup {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    {Δ : List (DTATrans Γ rk Q)} (hnd : Δ.Nodup) :
+    (combNodeTransList Δ).Nodup := by
+  have hOpts : (none :: Δ.map some).Nodup := by
+    rw [List.nodup_cons]
+    refine ⟨fun h => ?_, nodup_map_of_inj (fun _ _ heq => Option.some.inj heq) hnd⟩
+    rcases List.mem_map.mp h with ⟨_, _, hne⟩; cases hne
+  dsimp only [combNodeTransList]
+  refine nodup_flatMap_of_disj (fun t1 =>
+    nodup_flatMap_of_disj (fun t2 =>
+      nodup_flatMap_of_disj (fun t3 =>
+        nodup_map_of_inj (fun _ _ heq => (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj heq).2).2).2) hOpts)
+        (fun a b hne _ h1 h2 => by
+          rcases List.mem_map.mp h1 with ⟨_, _, rfl⟩
+          rcases List.mem_map.mp h2 with ⟨_, _, heq⟩
+          exact hne (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj heq).2).2).1.symm) hOpts)
+      (fun a b hne _ h1 h2 => by
+        rcases List.mem_flatMap.mp h1 with ⟨_, _, h1'⟩; rcases List.mem_map.mp h1' with ⟨_, _, rfl⟩
+        rcases List.mem_flatMap.mp h2 with ⟨_, _, h2'⟩; rcases List.mem_map.mp h2' with ⟨_, _, heq⟩
+        exact hne (Prod.mk.inj (Prod.mk.inj heq).2).1.symm) hnd)
+    (fun a b hne _ h1 h2 => by
+      rcases List.mem_flatMap.mp h1 with ⟨_, _, h1'⟩; rcases List.mem_flatMap.mp h1' with ⟨_, _, h1''⟩
+      rcases List.mem_map.mp h1'' with ⟨_, _, rfl⟩
+      rcases List.mem_flatMap.mp h2 with ⟨_, _, h2'⟩; rcases List.mem_flatMap.mp h2' with ⟨_, _, h2''⟩
+      rcases List.mem_map.mp h2'' with ⟨_, _, heq⟩
+      exact hne (Prod.mk.inj heq).1.symm) hOpts
+
+/-- Component-level correspondence between an optional `DTATrans` record and `(q, qs)`. -/
+def CompTransMatches {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    (x y : Option Γ) {r : Nat}
+    (ot : Option (DTATrans Γ rk Q)) (q : Option Q) (qs : Fin r → Option Q) : Prop :=
+  match ot with
+  | none => q = none ∧ ∀ j : Fin r, qs j = none
+  | some tr =>
+    tr.a = x ∧ tr.b = y ∧ q = some tr.target ∧
+    ∀ j : Fin r,
+      if h : j.val < pairRk rk tr.a tr.b then
+        qs j = some (tr.children ⟨j.val, h⟩)
+      else qs j = none
+
+/-- Full 4-component correspondence between a transition tuple `t ∈ combNodeTransList Δ`
+    and a valid symbol transition `(a, b, st, ch)` of `combNBTA M`. -/
+def CombTransMatches {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    (t : Option (DTATrans Γ rk Q) × DTATrans Γ rk Q ×
+         Option (DTATrans Γ rk Q) × Option (DTATrans Γ rk Q))
+    (a b : Option Γ) (st : CombState Q) (ch : Fin (pairRk rk a b) → CombState Q) : Prop :=
+  t.2.1.a = a ∧ t.2.1.b = b ∧
+  CompTransMatches b b t.1 st.1 (fun j => (ch j).1) ∧
+  CompTransMatches a b (some t.2.1) st.2.1 (fun j => (ch j).2.1) ∧
+  CompTransMatches none b t.2.2.1 st.2.2.1 (fun j => (ch j).2.2.1) ∧
+  CompTransMatches none a t.2.2.2 st.2.2.2 (fun j => (ch j).2.2.2)
+
+/-- Every tuple `t` determines the symbol pair `(a, b)`, parent state `st`, and child state vector `ch` uniquely. -/
+theorem combTransMatches_unique {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    {t : Option (DTATrans Γ rk Q) × DTATrans Γ rk Q ×
+         Option (DTATrans Γ rk Q) × Option (DTATrans Γ rk Q)}
+    {a1 b1 a2 b2 : Option Γ} {st1 st2 : CombState Q}
+    {ch1 : Fin (pairRk rk a1 b1) → CombState Q}
+    {ch2 : Fin (pairRk rk a2 b2) → CombState Q}
+    (h1 : CombTransMatches t a1 b1 st1 ch1)
+    (h2 : CombTransMatches t a2 b2 st2 ch2) :
+    ∃ (_ha : a1 = a2) (_hb : b1 = b2),
+      st1 = st2 ∧
+      ∀ (j : Nat) (hj1 : j < pairRk rk a1 b1) (hj2 : j < pairRk rk a2 b2),
+        ch1 ⟨j, hj1⟩ = ch2 ⟨j, hj2⟩ := by
+  have ha : a1 = a2 := h1.1.symm.trans h2.1
+  have hb : b1 = b2 := h1.2.1.symm.trans h2.2.1
+  subst ha; subst hb
+  have hcomp : ∀ {x y : Option Γ} {r : Nat} {ot : Option (DTATrans Γ rk Q)}
+      {q1 q2 : Option Q} {qs1 qs2 : Fin r → Option Q},
+      CompTransMatches x y ot q1 qs1 → CompTransMatches x y ot q2 qs2 →
+      q1 = q2 ∧ ∀ j : Fin r, qs1 j = qs2 j := by
+    intro x y r ot q1 q2 qs1 qs2 hm1 hm2
+    cases ot with
+    | none => exact ⟨hm1.1.trans hm2.1.symm, fun j => (hm1.2 j).trans (hm2.2 j).symm⟩
+    | some tr =>
+      refine ⟨hm1.2.2.1.trans hm2.2.2.1.symm, fun j => ?_⟩
+      have hj1 := hm1.2.2.2 j; have hj2 := hm2.2.2.2 j
+      by_cases h : j.val < pairRk rk tr.a tr.b
+      · rw [dite_eq_left h] at hj1 hj2; exact hj1.trans hj2.symm
+      · rw [dite_eq_right h] at hj1 hj2; exact hj1.trans hj2.symm
+  rcases hcomp h1.2.2.1 h2.2.2.1 with ⟨hs1, hc1⟩
+  rcases hcomp h1.2.2.2.1 h2.2.2.2.1 with ⟨hs2, hc2⟩
+  rcases hcomp h1.2.2.2.2.1 h2.2.2.2.2.1 with ⟨hs3, hc3⟩
+  rcases hcomp h1.2.2.2.2.2 h2.2.2.2.2.2 with ⟨hs4, hc4⟩
+  refine ⟨rfl, rfl, ?_, fun j hj1 hj2 => ?_⟩
+  · rcases st1 with ⟨p1, s1, q1, t1⟩; rcases st2 with ⟨p2, s2, q2, t2⟩
+    simp only at hs1 hs2 hs3 hs4; subst hs1; subst hs2; subst hs3; subst hs4; rfl
+  · have hEqJ : (⟨j, hj1⟩ : Fin (pairRk rk a1 b1)) = ⟨j, hj2⟩ := rfl
+    rw [hEqJ]
+    have h1j := hc1 ⟨j, hj2⟩; have h2j := hc2 ⟨j, hj2⟩
+    have h3j := hc3 ⟨j, hj2⟩; have h4j := hc4 ⟨j, hj2⟩
+    rcases hch1 : ch1 ⟨j, hj2⟩ with ⟨p1, s1, q1, t1⟩
+    rcases hch2 : ch2 ⟨j, hj2⟩ with ⟨p2, s2, q2, t2⟩
+    simp only [hch1, hch2] at h1j h2j h3j h4j
+    subst h1j; subst h2j; subst h3j; subst h4j; rfl
+
+/-- **Completeness of `combNodeTransList Δ`**: under any faithful enumeration `Δ` of `M.step2`,
+    every valid `CombNodeStep M a b st ch` is matched by some tuple in `combNodeTransList Δ`. -/
+theorem combNodeTransList_complete {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    (M : SyncDTA Γ rk Q) (Δ : List (DTATrans Γ rk Q))
+    (hΔ : ∀ a b sub q, M.step2 a b sub q → ⟨a, b, sub, q⟩ ∈ Δ)
+    {a b : Option Γ} {st : CombState Q} {ch : Fin (pairRk rk a b) → CombState Q}
+    (hStep : CombNodeStep M a b st ch) :
+    ∃ t ∈ combNodeTransList Δ, CombTransMatches t a b st ch := by
+  rcases hStep with ⟨h2Some, hC1, hC2, hC3, hC4⟩
+  have hcompEx : ∀ {x y : Option Γ} {r : Nat} {hle : pairRk rk x y ≤ r}
+      {q : Option Q} {qs : Fin r → Option Q},
+      CompStep M x y hle q qs →
+      ∃ ot ∈ (none :: Δ.map some), CompTransMatches x y ot q qs := by
+    intro x y r hle q qs hc
+    cases q with
+    | none => exact ⟨none, by simp, rfl, hc⟩
+    | some q' =>
+      rcases hc with ⟨sub, hst, hsub⟩
+      exact ⟨some ⟨x, y, sub, q'⟩, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨_, hΔ x y sub q' hst, rfl⟩),
+        rfl, rfl, rfl, hsub⟩
+  rcases hcompEx hC1 with ⟨t1, ht1, hm1⟩
+  cases hs2 : st.2.1 with
+  | none => simp [hs2] at h2Some
+  | some s2 =>
+    rw [hs2] at hC2
+    rcases hC2 with ⟨sub2, hst2, hsub2⟩
+    let t2 : DTATrans Γ rk Q := ⟨a, b, sub2, s2⟩
+    have ht2 : t2 ∈ Δ := hΔ a b sub2 s2 hst2
+    have hm2 : CompTransMatches a b (some t2) st.2.1 (fun j => (ch j).2.1) :=
+      ⟨rfl, rfl, hs2, hsub2⟩
+    rcases hcompEx hC3 with ⟨t3, ht3, hm3⟩
+    rcases hcompEx hC4 with ⟨t4, ht4, hm4⟩
+    refine ⟨(t1, t2, t3, t4), ?_, rfl, rfl, hm1, hm2, hm3, hm4⟩
+    dsimp only [combNodeTransList]
+    rw [List.mem_flatMap]; refine ⟨t1, ht1, ?_⟩
+    rw [List.mem_flatMap]; refine ⟨t2, ht2, ?_⟩
+    rw [List.mem_flatMap]; refine ⟨t3, ht3, ?_⟩
+    exact List.mem_map.mpr ⟨t4, ht4, rfl⟩
+
+/-- **Soundness of `combNodeTransList Δ`**: every matched tuple in a sound list `Δ` yields
+    a valid `CombNodeStep M a b st ch`. -/
+theorem combNodeTransList_sound {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
+    (M : SyncDTA Γ rk Q) (Δ : List (DTATrans Γ rk Q))
+    (hSound : ∀ tr ∈ Δ, M.step2 tr.a tr.b tr.children tr.target)
+    {t : Option (DTATrans Γ rk Q) × DTATrans Γ rk Q ×
+         Option (DTATrans Γ rk Q) × Option (DTATrans Γ rk Q)}
+    (ht : t ∈ combNodeTransList Δ)
+    {a b : Option Γ} {st : CombState Q} {ch : Fin (pairRk rk a b) → CombState Q}
+    (hm : CombTransMatches t a b st ch) :
+    CombNodeStep M a b st ch := by
+  dsimp only [combNodeTransList] at ht
+  rcases List.mem_flatMap.mp ht with ⟨t1, ht1, ht'⟩
+  rcases List.mem_flatMap.mp ht' with ⟨t2, ht2, ht''⟩
+  rcases List.mem_flatMap.mp ht'' with ⟨t3, ht3, ht'''⟩
+  rcases List.mem_map.mp ht''' with ⟨t4, ht4, rfl⟩
+  have hcompOk : ∀ {x y : Option Γ} {r : Nat} {hle : pairRk rk x y ≤ r}
+      {ot : Option (DTATrans Γ rk Q)} {q : Option Q} {qs : Fin r → Option Q},
+      ot ∈ (none :: Δ.map some) → CompTransMatches x y ot q qs →
+      CompStep M x y hle q qs := by
+    intro x y r hle ot q qs hot hmt
+    cases ot with
+    | none => rw [hmt.1]; exact hmt.2
+    | some tr =>
+      rcases hmt with ⟨hx, hy, hq, hsub⟩
+      have htr : tr ∈ Δ := by
+        rcases List.mem_cons.mp hot with h | h
+        · cases h
+        · rcases List.mem_map.mp h with ⟨tr', htr', heq⟩
+          exact (Option.some.inj heq) ▸ htr'
+      have hstep := hSound tr htr
+      cases tr with
+      | mk ta tb tsub ttgt =>
+        dsimp only at hx hy hq hsub hstep
+        subst hx; subst hy; rw [hq]
+        exact ⟨tsub, hstep, hsub⟩
+  rcases hm with ⟨ha, hb, hm1, hm2, hm3, hm4⟩
+  refine ⟨by rw [hm2.2.2.1]; rfl, hcompOk ht1 hm1,
+    hcompOk (List.mem_cons_of_mem _ (List.mem_map.mpr ⟨t2, ht2, rfl⟩)) hm2,
+    hcompOk ht3 hm3, hcompOk ht4 hm4⟩
 
 /-! ## 5. Soundness of `combNBTA M` for Arbitrary Unbounded Rank -/
 
@@ -690,7 +884,7 @@ theorem layerRun_sound {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
       · intro _ hA; exact False.elim hA
   | node a b ch ih =>
     intro hV st path cont hrun
-    rcases hrun with ⟨chSt, ⟨hC1, hC2, hC3, hC4⟩, hchRun⟩
+    rcases hrun with ⟨chSt, ⟨_, hC1, hC2, hC3, hC4⟩, hchRun⟩
     have hIH := fun j => ih j (hV.2 j).2.2 (chSt j) (path ++ [j.val]) cont (hchRun j)
     refine ⟨?_, ?_, ?_, ?_⟩
     · intro p f1 f2 hB hp hrec
@@ -984,7 +1178,8 @@ theorem layerRun_complete {Γ : Type u} {rk : Γ → Nat} {Q : Type v}
     rcases hc2 with ⟨ch2, hS2, hP2⟩
     rcases hc3 with ⟨ch3, hS3, hP3⟩
     rcases hc4 with ⟨ch4, hS4, hP4⟩
-    refine ⟨fun j => (ch1 j, ch2 j, ch3 j, ch4 j), ⟨hS1, hS2, hS3, hS4⟩, fun j => ?_⟩
+    have h2some : st.2.1.isSome = true := by rcases h2 with ⟨s, hs, _⟩; simp [hs]
+    refine ⟨fun j => (ch1 j, ch2 j, ch3 j, ch4 j), ⟨h2some, hS1, hS2, hS3, hS4⟩, fun j => ?_⟩
     exact ih j (hV.2 j).2.2 (path ++ [j.val]) f0 f1 f2 pHash qHash
       (ch1 j, ch2 j, ch3 j, ch4 j) (fun q hpth => hf12 q ⟨j, hpth⟩) (fun q hpth => hf0 q ⟨j, hpth⟩)
       (hP1 j).1 (hP1 j).2 (hP2 j) (hP3 j).1 (hP3 j).2 (hP4 j).1 (hP4 j).2
@@ -1224,7 +1419,7 @@ theorem ternary_counterexample_accepted : CombNBTAAccepts ternaryDTA ternaryComb
   cases k with
   | zero =>
     refine ⟨fun _ => (some .ok, some .below, none, none), ?_, fun j => ?_⟩
-    · refine ⟨?_, ?_, ?_, ?_⟩
+    · refine ⟨rfl, ?_, ?_, ?_, ?_⟩
       · refine ⟨fun _ => .ok, Or.inr (Or.inr (Or.inr ⟨rfl, rfl, fun _ => rfl, rfl⟩)), fun j => ?_⟩
         have hj : j.val < 3 := j.isLt; simp [pairRk, optRk, ternRk, hj]
       · refine ⟨fun _ => .below, Or.inr (Or.inr (Or.inl ⟨rfl, rfl, fun _ => rfl, rfl⟩)), fun j => ?_⟩
@@ -1234,7 +1429,7 @@ theorem ternary_counterexample_accepted : CombNBTAAccepts ternaryDTA ternaryComb
     · refine ⟨(some .ok, some .ok, some .below, some .below), ⟨.ok, .below, Or.inl rfl, rfl⟩, rfl⟩
   | succ k' =>
     refine ⟨fun _ => (some .ok, some .below, some .below, none), ?_, fun j => ?_⟩
-    · refine ⟨?_, ?_, ?_, ?_⟩
+    · refine ⟨rfl, ?_, ?_, ?_, ?_⟩
       · refine ⟨fun _ => .ok, Or.inr (Or.inr (Or.inr ⟨rfl, rfl, fun _ => rfl, rfl⟩)), fun j => ?_⟩
         have hj : j.val < 3 := j.isLt; simp [pairRk, optRk, ternRk, hj]
       · refine ⟨fun _ => .below, Or.inr (Or.inr (Or.inl ⟨rfl, rfl, fun _ => rfl, rfl⟩)), fun j => ?_⟩

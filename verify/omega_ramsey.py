@@ -7,9 +7,14 @@ Suite 5: Verification of Strengthened Theory Results:
       including inclusive boundary hits `A[m_k] = 1` and empty skipped blocks).
   (C) Non-injective word-automatic canonical representative construction `L_rep`
       using the exact 5-state synchronous `<_llex` DFA, verifying exact 1-per-class
-      bijection and exact quotient-structure semantics for `∃`, `∃∞`, `∃^ram`.
-  (D) Depth-4 tree / Minsky-machine encoding sanity checks (halting vs. non-halting
-      Minsky machines, inclusive left-selector `X←`, and drop-one-child `Inc` view).
+      bijection across four congruences (quantifier preservation is mechanized in
+      Lean as `noninj_word_lrep_eval_iff`).
+  (D) Executable Appendix B.2 & B.4 lookahead automata (3-state View 2 checked
+      against an independent tree-level oracle, unambiguous 9-state View 4_b and
+      5-state View 5a_b/5b_b, and O(|Delta_M|)-state R_chain lookahead).
+  (E) Depth-4 tree / Minsky-machine encoding checks across 6 distinct halting and
+      non-halting machines (global RTree4 validation, inclusive left-selector X<-,
+      and drop-one-child Inc view).
 """
 
 from collections import deque
@@ -286,17 +291,54 @@ def test_lim_nba(stats):
         wi = clique_word(i)
         for j in range(i + 1, 11):
             wj = clique_word(j)
-            cur = set(LIM_INIT)
-            acc_hits = 0
-            for t in range(len(u_grow)):
+            # Track a SINGLE post-threshold run: enter `postU1` at block j's start
+            # and verify it survives purely in post-threshold states through every subsequent delimiter.
+            cur_pre = set(LIM_INIT)
+            j_start = block_ranges[j - 1][0]
+            for t in range(j_start):
                 nxt = set()
-                for q in cur:
+                for q in cur_pre:
                     nxt.update(lim_step(q, (u_grow[t], wi[t], wj[t])))
-                cur = nxt
-                if "postU1" in cur:
-                    acc_hits += 1
-            assert acc_hits >= (n_blocks - j + 1), f"Clique ({i},{j}) missed postU1 hits: {acc_hits}"
+                cur_pre = nxt
+            # Take the threshold jump into postU1 on delimiter at j_start
+            cur_post = {
+                q2 for q in cur_pre
+                for q2 in lim_step(q, (u_grow[j_start], wi[j_start], wj[j_start]))
+                if q2 == "postU1"
+            }
+            assert cur_post == {"postU1"}, f"Clique ({i},{j}) failed to enter postU1 at block {j}"
+            post_hits = 1
+            for t in range(j_start + 1, len(u_grow)):
+                nxt = set()
+                for q in cur_post:
+                    nxt.update(lim_step(q, (u_grow[t], wi[t], wj[t])))
+                cur_post = {q for q in nxt if q.startswith("post")}
+                if "postU1" in cur_post:
+                    post_hits += 1
+            assert cur_post == {"postU1"} and post_hits == (n_blocks - j + 2), \
+                f"Clique ({i},{j}) single post-threshold run failed: cur={cur_post}, hits={post_hits}"
             stats[True] += 1
+
+            # Negative check: reversed pair (wj, wi) has NO surviving post-threshold run from block j
+            cur_rev = {"postU1"}
+            for t in range(j_start + 1, len(u_grow)):
+                nxt = set()
+                for q in cur_rev:
+                    nxt.update(lim_step(q, (u_grow[t], wj[t], wi[t])))
+                cur_rev = {q for q in nxt if q.startswith("post")}
+            assert not cur_rev, f"Reversed pair ({j},{i}) unexpectedly survived post-threshold!"
+            stats[False] += 1
+
+        # Negative check: identical pair (wi, wi) has NO surviving post-threshold run from ANY block k
+        for k_idx, (k_start, _) in enumerate(block_ranges):
+            cur_id = {"postU1"}
+            for t in range(k_start + 1, len(u_grow)):
+                nxt = set()
+                for q in cur_id:
+                    nxt.update(lim_step(q, (u_grow[t], wi[t], wi[t])))
+                cur_id = {q for q in nxt if q.startswith("post")}
+            assert not cur_id, f"Identical pair ({i},{i}) survived post-threshold from block {k_idx+1}!"
+            stats[False] += 1
 
 
 # ---------------------------------------------------------------------------
@@ -553,20 +595,40 @@ def encode_depth4_block(d2_nodes, sel_offset):
 
 
 def view2_run(syms, x_bits):
-    """Exact 3-state deterministic View 2 tracker (`preX`, `atX`, `postX`)."""
-    st = "preX"
-    out = [st]
+    """Exact 3-state deterministic View 2 tracker (`beforeX`, `inX`, `afterX`) matching `view2StateAt` in Lean:
+    returns states `st_before[t]` immediately BEFORE reading position `t`."""
+    st = "beforeX"
+    states_before = []
     for (kind, _), xb in zip(syms, x_bits):
+        states_before.append(st)
         if kind == "d1":
-            st = "preX"
+            st = "beforeX"
         elif kind == "d2":
-            if xb == 1:
-                assert st == "preX"
-                st = "atX"
-            elif st == "atX":
-                st = "postX"
-        out.append(st)
-    return out
+            if st == "beforeX":
+                st = "inX" if xb == 1 else "beforeX"
+            elif st == "inX":
+                st = "afterX"
+    return states_before
+
+
+def view2_tree_oracle(blk, sel):
+    """Independent tree-level oracle for View 2 (`flat(X<-)`): computes exact index sets `(M2, D2, L2)`
+    directly from the tree structure `blk = [(lbl, [d3_deg, ...]), ...]` without simulating the automaton."""
+    ref_m2, ref_d2, ref_l2 = set(), set(), set()
+    pos = 0
+    ref_m2.add(pos)  # root (1, bot)
+    pos += 1
+    for j, (_lbl, d3_degs) in enumerate(blk):
+        if j <= sel:
+            ref_d2.add(pos)
+        pos += 1
+        for d3_deg in d3_degs:
+            pos += 1  # (3, bot) is flattened away in View 2 (NOT in L2!)
+            for _ in range(d3_deg):
+                if j <= sel:
+                    ref_l2.add(pos)  # ONLY (4, bot) leaves belong to L2!
+                pos += 1
+    return ref_m2, ref_d2, ref_l2
 
 
 def view4_step(st, kind, xb):
@@ -681,23 +743,22 @@ def test_view_and_chain_automata(stats):
         [("t0", [2, 1]), (None, [1]), ("t1", [1, 2]), (None, [3, 1, 1]), ("acc", [1]), (None, [2, 2])],
     ]
 
-    # 1. 3-state View 2 automaton
+    # 1. 3-state View 2 automaton (compared against independent tree-level oracle; L2 keeps ONLY d4 leaves!)
     for blk in test_blocks:
         for sel in range(len(blk)):
             syms, x_bits = encode_depth4_block(blk, sel)
-            rho2 = view2_run(syms, x_bits)
-            # Check exact View 2 markers: M2 = d1, D2 = d2 at offset <= sel, L2 = d3/d4 inside offset <= sel
-            d2_idx = -1
+            st_before = view2_run(syms, x_bits)
+            ref_m2, ref_d2, ref_l2 = view2_tree_oracle(blk, sel)
             for t, (kind, _) in enumerate(syms):
-                if kind == "d2":
-                    d2_idx += 1
-                in_left = (0 <= d2_idx <= sel)
-                got_d2 = (kind == "d2" and rho2[t + 1] in ("preX", "atX"))
-                got_l2 = (kind in ("d3", "d4") and rho2[t + 1] in ("preX", "atX"))
-                exp_d2 = (kind == "d2" and in_left)
-                exp_l2 = (kind in ("d3", "d4") and in_left)
-                assert got_d2 == exp_d2 and got_l2 == exp_l2, f"View2 mismatch at t={t} sel={sel}"
-                stats[exp_d2 or exp_l2] += 1
+                got_m2 = (kind == "d1")
+                got_d2 = (kind == "d2" and st_before[t] == "beforeX")
+                got_l2 = (kind == "d4" and st_before[t] in ("beforeX", "inX"))
+                exp_m2 = (t in ref_m2)
+                exp_d2 = (t in ref_d2)
+                exp_l2 = (t in ref_l2)
+                assert (got_m2, got_d2, got_l2) == (exp_m2, exp_d2, exp_l2), \
+                    f"View2 mismatch at t={t} sel={sel}: got={(got_m2, got_d2, got_l2)}, exp={(exp_m2, exp_d2, exp_l2)}"
+                stats[exp_m2 or exp_d2 or exp_l2] += 1
 
     # 2. 9-state View 4_b unambiguous lookahead automaton (verifying UNIQUE valid run + exact markers!)
     for blk in test_blocks:
@@ -805,6 +866,20 @@ def test_view_and_chain_automata(stats):
     se, xe = encode_depth4_block(blk_badend, 0)
     assert not rchain_block_accepts(se, xe, trans, "qacc")
     stats[False] += 1
+    # Regression for the `off + 4 < d1Deg` guard on the 2nd disjunct of `RChainRel`:
+    # at `off + 4 == d1Deg`, `[t0, None, t1, None]` has `dst(t0)=q1=src(t1) != qacc` and MUST be rejected.
+    blk_final_tr = [("t0", [1]), (None, [1]), ("t1", [1]), (None, [1])]
+    sf, xf = encode_depth4_block(blk_final_tr, 0)
+    assert not rchain_block_accepts(sf, xf, trans, "qacc"), (
+        "R_chain failed to reject dst(t0)!=qacc at off+4==d1Deg despite src(t1)==dst(t0)!"
+    )
+    stats[False] += 1
+    # Conversely, when `off + 4 == d1Deg` and `dst(t1) == qacc`, `R_chain` checks only `dst(t1) == qacc`
+    # (slot `off+2` carrying `"acc"` is enforced separately by `R_last^cofin -> R_accLbl^cofin` at `off = 2`).
+    blk_final_qacc = [("t1", [1]), (None, [1]), ("t0", [1]), (None, [1])]
+    sq, xq = encode_depth4_block(blk_final_qacc, 0)
+    assert rchain_block_accepts(sq, xq, trans, "qacc")
+    stats[True] += 1
     return 4
 
 
@@ -831,11 +906,34 @@ def build_minsky_depth4_prefix(run, num_trees=6):
     return trees
 
 
+def is_valid_rtree4_prefix(trees, trans_table):
+    """Validate global `RTree4` syntactic invariants on EVERY depth-1 block (even before `cofin_skip`):
+    even depth-2 degree >= 4, valid labels on odd/even offsets, >= 1 d3 per d2, >= 1 d4 per d3."""
+    if not trees:
+        return False
+    for tr in trees:
+        if len(tr) < 4 or len(tr) % 2 != 0:
+            return False
+        for j, (lbl, d3s) in enumerate(tr):
+            if j % 2 == 0:
+                if lbl != "acc" and lbl not in trans_table:
+                    return False
+            else:
+                if lbl is not None:
+                    return False
+            if not d3s or any(d3 < 1 for d3 in d3s):
+                return False
+    return True
+
+
 def check_bpt_invariants(trees, trans_table, q_init, q_acc, cofin_skip=0):
     """
-    Verify all BPT Lemma 3.2 invariants (a)-(d) including inclusive left-selector `X<-`,
-    drop-one-child `Inc` view, and `R_chain` lookahead on the suffix `trees[cofin_skip:]`.
+    Verify global `RTree4` syntax on all blocks AND BPT Lemma 3.2 invariants (a)-(d)
+    (inclusive left-selector `X<-`, drop-one-child `Inc` view, and executable `R_chain`
+    lookahead) on the stabilized suffix `trees[cofin_skip:]`.
     """
+    if not is_valid_rtree4_prefix(trees, trans_table):
+        return False
     tail = trees[cofin_skip:]
     if len(tail) < 2:
         return False
@@ -978,15 +1076,26 @@ def test_minsky_depth4(stats):
     assert not check_bpt_invariants(build_minsky_depth4_prefix([("q0", 0, 1, "z0"), ("qacc", 0, 1, "acc")], 4), trans3, "q0", "qacc")
     stats[False] += 1
 
-    # Machine 4 (halting with cofin prefix noise): first 2 depth-1 trees perturbed, tail stabilized
+    # Machine 4 (distinct 2-step halting machine with legal RTree4 cofin prefix noise):
+    # first 2 depth-1 blocks have legal even widths >= 4 (width 6 & width 4 with perturbed labels/counters),
+    # while tail stabilizes to a valid 2-step inc2 -> dec2 -> qacc halting run.
     instances += 1
-    trees_cofin = build_minsky_depth4_prefix(run3, 6)
-    trees_cofin[0] = [("z0", [1]), (None, [1])]  # short degree-2 initial block!
-    trees_cofin[1].append((None, [2]))           # odd degree-5 second block!
-    assert not check_bpt_invariants(trees_cofin, trans3, "q0", "qacc", cofin_skip=0)
-    assert check_bpt_invariants(trees_cofin, trans3, "q0", "qacc", cofin_skip=2)
+    trans4 = {"u0": ("q0", "inc2", "q1"), "u1": ("q1", "dec2", "qacc")}
+    run4 = [("q0", 0, 0, "u0"), ("q1", 0, 1, "u1"), ("qacc", 0, 0, "acc")]
+    trees_cofin = build_minsky_depth4_prefix(run4, 6)
+    trees_cofin[0] = [("u1", [1, 1]), (None, [1]), ("u0", [1]), (None, [1, 1])]  # legal width-4 wrong prefix!
+    trees_cofin[1] = [("u0", [2]), (None, [2, 2]), ("u1", [2]), (None, [2]),
+                      ("u0", [2]), (None, [2]), ("acc", [2]), (None, [2])]        # legal width-8 wrong prefix!
+    assert is_valid_rtree4_prefix(trees_cofin, trans4)
+    assert not check_bpt_invariants(trees_cofin, trans4, "q0", "qacc", cofin_skip=0)
+    assert check_bpt_invariants(trees_cofin, trans4, "q0", "qacc", cofin_skip=2)
     stats[False] += 1
     stats[True] += 1
+    # Illegal RTree4 odd-width prefix must fail EVEN with cofin_skip=2!
+    trees_bad_rtree = build_minsky_depth4_prefix(run4, 6)
+    trees_bad_rtree[0].append((None, [1]))
+    assert not check_bpt_invariants(trees_bad_rtree, trans4, "q0", "qacc", cofin_skip=2)
+    stats[False] += 1
 
     # Machine 5 (non-halting): infinite counter-increment loop (no path to qacc)
     instances += 1

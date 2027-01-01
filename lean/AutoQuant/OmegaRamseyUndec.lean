@@ -16,8 +16,8 @@ Self-contained (zero-Mathlib, zero-`sorry`) Lean 4 formalization of:
 4. **Failure of `ω`-Regularity (`not_omegaRegular_limInf`)**:
    Via a mechanized Büchi lasso extraction lemma (`nba_nonempty_ultimately_periodic`), no finite-state
    Büchi automaton recognizes `{u | ∃^ram x, y : limNBA.Accepts u (x, y)}` (answering Kuske's
-   STACS 2010 open question in the negative). Also proved for the symmetric/undirected variant
-   `limNeRel` (`existsRamUndir_limNe_iff`, `not_omegaRegular_limNe`).
+   STACS 2010 open question in the negative). Equivalence with the same limit language is also
+   proved for the symmetric/undirected variant `limNeRel` (`existsRamUndir_limNe_iff`).
 5. **Unbounding Bridge Theorem (`exists_existsRam_selLim_iff_unbounded`)**:
    With an explicit 12-state synchronous NBA `selLimNBA`,
    `(∃ S, ∃^ram x, y : selLimNBA.Accepts (M, A, S) (x, y)) ↔ sup_k |A ∩ [m_k, m_{k+1})| = ∞`,

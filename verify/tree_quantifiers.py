@@ -174,9 +174,9 @@ class CombGame:
         if not alpha and beta:
             # A hole is allowed only outside alpha. All older mu runs AND
             # this lambda spawn both a continuing and a terminating run.
-            # Keeping all of them is essential for Figure 4.
+            # Every `#` child starts a fresh layer whose progress flag resets to True (Appendix A.5).
             pending = mu | {l}
-            yield True, ((True,True,k,k,pending,pending,marked),)
+            yield True, ((True,True,k,k,pending,pending,True),)
         for a,b in product(self.g if alpha else (D,),self.g if beta else (D,)):
             da,db = self.g.get(a,0),self.g.get(b,0)
             d = max(da,db)
@@ -573,18 +573,26 @@ def carry_in_step(q, b, star_in):
     return 'rej'
 
 
-def carry_out_accepts(cells):
+def carry_out_run(cells):
     q = 'all1'
     for b, s_out in reversed(cells):
         q = carry_out_step(q, b, s_out)
-    return q in ('all1', 'seen')
+    return q
 
 
-def carry_in_accepts(cells):
+def carry_in_run(cells):
     q = 'all0'
     for b, s_in in reversed(cells):
         q = carry_in_step(q, b, s_in)
-    return q in ('all0', 'seen')
+    return q
+
+
+def carry_out_accepts(cells):
+    return carry_out_run(cells) in ('all1', 'seen')
+
+
+def carry_in_accepts(cells):
+    return carry_in_run(cells) in ('all0', 'seen')
 
 
 def carry9_accepts(cells):
@@ -592,11 +600,20 @@ def carry9_accepts(cells):
             carry_in_accepts([(b, si) for b, si, _so in cells]))
 
 
+def tower_n(m, level):
+    """Exact tower recurrence: level=1 -> m bits (range 2^m); level=k+1 -> tower_n(m, k) -> 2^(tower_n)."""
+    val = m
+    for _ in range(level - 1):
+        val = 1 << val
+    return val
+
+
 def mk_stock_tree(m, level, val):
-    """Build canonical valid Stockmeyer tree (level=1: m-bit list; level=2: 2^m cells of (b, sIn, sOut, idx))."""
+    """Build canonical valid Stockmeyer tree (level=1: m-bit tuple; level>=2: tower_n(m, level) cells)."""
+    assert level >= 1
     if level == 1:
         return tuple((val >> i) & 1 for i in range(m))
-    N = 1 << m
+    N = tower_n(m, level)
     bits = [(val >> i) & 1 for i in range(N)]
     cells = []
     for i in range(N):
@@ -609,7 +626,7 @@ def mk_stock_tree(m, level, val):
 
 def stock_neq(level, u1, u2):
     if level == 1:
-        return u1 != u2
+        return any(b1 != b2 for b1, b2 in zip(u1, u2)) or len(u1) != len(u2)
     return any(b1 != b2 and not stock_neq(level - 1, idx1, idx2)
                for (b1, _si1, _so1, idx1) in u1
                for (b2, _si2, _so2, idx2) in u2)
@@ -619,71 +636,61 @@ def stock_eq(level, u1, u2):
     return not stock_neq(level, u1, u2)
 
 
-def stock_bad_succ(level, u1, u2):
-    """Exact Lemma 18 StockBadSucc using dual carries (star_in, star_out) and lower-level StockEq."""
-    if level == 1:
-        v1 = sum(b << i for i, b in enumerate(u1))
-        v2 = sum(b << i for i, b in enumerate(u2))
-        return v2 != v1 + 1
-    # Either u1 is all-1 (so no successor without wraparound), or some aligned cell violates carry rule
-    if all(b == 1 for b, _, _, _ in u1):
+def _bad_succ_l1_bit(u1, u2, modular=False):
+    """Pure bit-level Level-1 successor check (matching `BadSucc1Bit` / `BadSuccMod1Bit` in Lean)."""
+    if len(u1) != len(u2):
         return True
-    # Find carry position c in u1 (marked by star_out=1) and check aligned pairs
-    for i, (b1, _si1, so1, idx1) in enumerate(u1):
-        for j, (b2, si2, _so2, idx2) in enumerate(u2):
-            if stock_eq(level - 1, idx1, idx2):
-                # At aligned position i==j:
-                # - star_out(u1)=1 must match star_in(u2)=1 (and flipped bit 0->1)
-                if so1 != si2:
-                    return True
-                # Below carry (all lower bits 1 in u1, 0 in u2): b1=1 -> b2=0
-                # Above carry: b1 == b2
-                # Expressed purely via local witnesses:
-                # Carry is unique (from 9-state DTA): if c is the unique star_out=1 index,
-                # i < c iff all cells <= i have b1=1 and no star_out<=i, i > c iff some cell < i has star_out=1.
-                pass
-    # Exact Lemma 18 formula: BadSucc(U1, U2) iff all-1(U1) OR
-    #   exists aligned (c1, c2) with (so1 != si2) OR
-    #   exists aligned (x1, x2) strictly below carry with (b1 != 1 or b2 != 0) OR
-    #   exists aligned (x1, x2) strictly above carry with (b1 != b2).
-    # Note: strictly below/above carry is checked locally on each spine by the carry DTA state!
-    # Here we implement the exact cell-label check after carry-region annotation.
-    def annotate_regions(u):
-        # Compute (below/at/above) purely bottom-up from the 3-state carry_out / carry_in DTA!
-        regs_out = []
-        seen = False
-        for b, si, so, idx in u:
-            if so == 1:
-                regs_out.append(('at', b, si, so, idx))
-                seen = True
-            elif not seen:
-                regs_out.append(('below', b, si, so, idx))
-            else:
-                regs_out.append(('above', b, si, so, idx))
-        return regs_out
+    c = next((i for i, b in enumerate(u1) if b == 0), None)
+    if c is None:
+        return (not all(b == 0 for b in u2)) if modular else True
+    return not (
+        all(u2[j] == 0 for j in range(c)) and
+        u2[c] == 1 and
+        all(u2[j] == u1[j] for j in range(c + 1, len(u1)))
+    )
 
-    r1 = annotate_regions(u1)
-    for reg1, b1, _si1, so1, idx1 in r1:
-        for b2, si2, _so2, idx2 in u2:
-            if stock_eq(level - 1, idx1, idx2):
-                if so1 != si2:
-                    return True
-                if reg1 == 'below' and not (b1 == 1 and b2 == 0):
-                    return True
-                if reg1 == 'at' and not (b1 == 0 and b2 == 1):
-                    return True
-                if reg1 == 'above' and b1 != b2:
-                    return True
+
+def stock_bad_succ(level, u1, u2):
+    """Exact Lemma 18 `StockBadSucc` formula (matching `TreeLowerBound.lean` verbatim):
+    `¬R_locsucc ∨ (pickcarry ∧ Neq_{k-1}) ∨ (pickabove ∧ Eq_{k-1})`."""
+    if level == 1:
+        return _bad_succ_l1_bit(u1, u2, modular=False)
+    loc_succ = (
+        carry_out_run([(b, so) for b, _si, so, _ in u1]) == 'seen' and
+        carry_in_run([(b, si) for b, si, _so, _ in u2]) == 'seen'
+    )
+    if not loc_succ:
+        return True
+    # pickcarry ∧ Neq_{k-1}
+    for c1, (_b1, _si1, so1, idx1) in enumerate(u1):
+        if so1 != 1:
+            continue
+        for c2, (_b2, si2, _so2, idx2) in enumerate(u2):
+            if si2 != 1:
+                continue
+            if stock_neq(level - 1, idx1, idx2):
+                return True
+            # pickabove ∧ Eq_{k-1}
+            for r1 in range(c1 + 1, len(u1)):
+                b1, _s1, _o1, ridx1 = u1[r1]
+                for r2 in range(c2 + 1, len(u2)):
+                    b2, _s2, _o2, ridx2 = u2[r2]
+                    if b1 != b2 and stock_eq(level - 1, ridx1, ridx2):
+                        return True
     return False
 
 
 def stock_bad_succ_mod(m, level, u1, u2):
+    """Exact Lemma 18 `StockBadSuccMod` formula (matching `TreeLowerBound.lean` verbatim)."""
     if level == 1:
-        v1 = sum(b << i for i, b in enumerate(u1))
-        v2 = sum(b << i for i, b in enumerate(u2))
-        return v2 != (v1 + 1) % (1 << m)
-    if all(b == 1 for b, _, _, _ in u1):
-        return not all(b == 0 for b, _, _, _ in u2)
+        return _bad_succ_l1_bit(u1, u2, modular=True)
+    ro = carry_out_run([(b, so) for b, _si, so, _ in u1])
+    ri = carry_in_run([(b, si) for b, si, _so, _ in u2])
+    loc_succ_mod = (ro == 'seen' and ri == 'seen') or (ro == 'all1' and ri == 'all0')
+    if not loc_succ_mod:
+        return True
+    if ro == 'all1' and ri == 'all0':
+        return False
     return stock_bad_succ(level, u1, u2)
 
 
@@ -930,9 +937,16 @@ def cfg_root_export(atm, tag, c1, c2, state):
     return None
 
 
-def verify_atm_tree(atm, node, stats, expect_valid=True):
+def verify_atm_tree(atm, node, stats, expect_valid=True, expected_len=None):
     tag, cfg, children = node
     N = len(cfg)
+    expected_arity = {'acc': 0, 'ex1': 1, 'ex2': 1, 'univ': 2}.get(tag, -1)
+    shape_ok = (N >= 1 and (expected_len is None or N == expected_len) and
+                len(children) == expected_arity and all(len(ch[1]) == N for ch in children))
+    if not shape_ok:
+        if expect_valid:
+            raise AssertionError(f'Invalid ATM tree shape: tag={tag} N={N} expected_len={expected_len} arity={len(children)}')
+        return False
     c_cfgs = [ch[1] for ch in children]
     all_ok = True
     for p in range(N):
@@ -986,10 +1000,10 @@ def verify_atm_tree(atm, node, stats, expect_valid=True):
                 raise AssertionError('3-cell DTA accepted duplicate head')
             stats[False] += 1
         for ch in children:
-            verify_atm_tree(atm, ch, stats, expect_valid=True)
+            verify_atm_tree(atm, ch, stats, expect_valid=True, expected_len=N)
     else:
         for ch in children:
-            all_ok = all_ok and verify_atm_tree(atm, ch, stats, expect_valid=False)
+            all_ok = all_ok and verify_atm_tree(atm, ch, stats, expect_valid=False, expected_len=N)
     return all_ok
 
 
@@ -1055,10 +1069,16 @@ def test_atm_3cell_dta(stats):
         raise AssertionError('3-cell DTA failed to catch cell-0 left-wall tamper')
     stats[False] += 1
 
-    # Instance 6 (rejecting): mismatched tag ('univ' on existential state q0)
+    # Instance 6 (rejecting): mismatched tag ('univ' on existential state q0), plus shape-error rejections
     t6 = ('univ', c0, [('acc', c1, []), ('acc', c1, [])])
     if verify_atm_tree(atm, t6, stats, expect_valid=False):
         raise AssertionError('3-cell DTA failed to catch tag/control-type mismatch')
+    stats[False] += 1
+    if verify_atm_tree(atm, ('acc', c2, [('acc', c2, [])]), stats, expect_valid=False):
+        raise AssertionError('ATM verifier accepted acc leaf with extra child')
+    stats[False] += 1
+    if verify_atm_tree(atm, ('acc', [], []), stats, expect_valid=False):
+        raise AssertionError('ATM verifier accepted empty configuration')
     stats[False] += 1
 
     print('  ATM 3-cell neighborhood DTA: 6 accepting/rejecting computation trees verified', flush=True)

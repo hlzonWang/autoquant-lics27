@@ -2126,9 +2126,10 @@ def RChainRel {M : MinskyMachine} (w X : OmegaWord M) : Prop :=
     ∃ tIdx : Fin M.trans.length,
       w (d2ChildPos w m k off) = .d2 (some (some tIdx)) ∧
       ((off + 4 = d1Deg w m k ∧ (M.trans[tIdx.val]).dst = M.qAcc) ∨
-       ∃ tIdx2 : Fin M.trans.length,
-         w (d2ChildPos w m k (off + 2)) = .d2 (some (some tIdx2)) ∧
-         (M.trans[tIdx2.val]).src = (M.trans[tIdx.val]).dst)
+       (off + 4 < d1Deg w m k ∧
+        ∃ tIdx2 : Fin M.trans.length,
+          w (d2ChildPos w m k (off + 2)) = .d2 (some (some tIdx2)) ∧
+          (M.trans[tIdx2.val]).src = (M.trans[tIdx.val]).dst))
 
 def RDegEq1Rel {M : MinskyMachine} (i : Fin 4) (w X : OmegaWord M) : Prop :=
   CofinSelPred w X fun m k =>
@@ -5388,7 +5389,7 @@ theorem prop28_completeness (M : MinskyMachine) (hNe : M.qInit ≠ M.qAcc) :
           rw [← hStepI.2.1, hEqR, hAcc']
         · right
           have hi2 : i + 1 + 1 < d := by omega
-          refine ⟨tIdxOf (i + 1) hi2, ?_, (htSpec (i + 1) hi2).1.symm.trans hStepI.2.1⟩
+          refine ⟨by rw [hOff k hk, hd1Eq k, hChLen]; omega, tIdxOf (i + 1) hi2, ?_, (htSpec (i + 1) hi2).1.symm.trans hStepI.2.1⟩
           rw [hOff k hk, (hd2Spec k (off + 2) (by omega)).2.2.1]
           have hLbl2 : (children[off + 2]'(by omega)).1 = some (some (tIdxOf (i + 1) hi2)) := by
             simp only [children, List.getElem_map, List.getElem_finRange, Fin.val_cast,
@@ -5627,7 +5628,7 @@ theorem prop28_soundness (M : MinskyMachine) :
           have h1 := hNLbl k1 (by omega); rw [hOff k1 (by omega)] at h1 hW1
           rw [h1, hLblEq] at hW1; exact (Option.some.inj (Option.some.inj (WordSym.d2.inj hW1))).symm
         subst htEq1
-        rcases hDst1 with ⟨_, hAccDst⟩ | ⟨tIdx2', hW2', _⟩
+        rcases hDst1 with ⟨_, hAccDst⟩ | ⟨_, tIdx2', hW2', _⟩
         · exact ⟨hlast2, hAccDst⟩
         · have hA := hNA2 k1 (by omega); dsimp only at hA; rw [hOff2 k1 (by omega)] at hA
           rw [hOff k1 (by omega), show off + 2 = 2 * (i + 1) by omega] at hW2'
@@ -5645,7 +5646,7 @@ theorem prop28_soundness (M : MinskyMachine) :
           have h1 := hNLbl k1 (by omega); rw [hOff k1 (by omega)] at h1 hW1
           rw [h1, hLblEq] at hW1; exact (Option.some.inj (Option.some.inj (WordSym.d2.inj hW1))).symm
         subst htEq1
-        rcases hDst1 with ⟨hEnd1, _⟩ | ⟨tIdx2', hW2', hSrcEq'⟩
+        rcases hDst1 with ⟨hEnd1, _⟩ | ⟨_, tIdx2', hW2', hSrcEq'⟩
         · rw [hOff k1 (by omega), hND k1 (by omega)] at hEnd1; omega
         · have hL2 : lbl2 = some (some tIdx2') := by
             have h1 := hNL2 k1 (by omega); rw [hOff2 k1 (by omega)] at h1
