@@ -206,6 +206,7 @@ inductive LLexState where
 instance : FinType LLexState where
   elems := [.eq, .lt, .gt, .shortL, .shortR]
   complete := fun s => by cases s <;> simp
+  nodup := by decide
 
 /-- Deterministic transition function of the 5-state synchronous `<_llex` DFA. -/
 def llexStepFn {Γ : Type v} (ord : StrictLinOrder Γ) :
@@ -1046,8 +1047,8 @@ theorem structIso_eval_iff {τ : Type u} {arity : τ → Nat} {U1 : Type v} {U2 
   | @exMod k r p φ ih =>
     intro env; dsimp only [Formula.eval, ExistsMod]
     constructor
-    · rintro ⟨L, hnd, hmem, hmod⟩
-      refine ⟨L.map iso.toFun, ?_, fun y => ?_, by rw [List.length_map]; exact hmod⟩
+    · rintro ⟨hrp, hp2, L, hnd, hmem, hmod⟩
+      refine ⟨hrp, hp2, L.map iso.toFun, ?_, fun y => ?_, by rw [List.length_map]; exact hmod⟩
       · clear hmem hmod
         induction L with
         | nil => exact List.nodup_nil
@@ -1070,8 +1071,8 @@ theorem structIso_eval_iff {τ : Type u} {arity : τ → Nat} {U1 : Type v} {U2 
           have hsn' : snoc1 (fun i => iso.toFun (env i)) (iso.toFun x) = fun i => iso.toFun (snoc1 env x i) := by
             funext i; dsimp only [snoc1]; by_cases h : i.val < k <;> simp [h]
           rw [hsn']; exact (ih _).mp ((hmem x).mpr hx)
-    · rintro ⟨L, hnd, hmem, hmod⟩
-      refine ⟨L.map iso.invFun, ?_, fun x => ?_, by rw [List.length_map]; exact hmod⟩
+    · rintro ⟨hrp, hp2, L, hnd, hmem, hmod⟩
+      refine ⟨hrp, hp2, L.map iso.invFun, ?_, fun x => ?_, by rw [List.length_map]; exact hmod⟩
       · clear hmem hmod
         induction L with
         | nil => exact List.nodup_nil

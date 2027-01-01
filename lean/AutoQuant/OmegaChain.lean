@@ -2873,6 +2873,22 @@ instance {qs : List QKind} {Q : Type w} [FinType Q] : FinType (ChainState qs Q) 
     | mid pStar idx cur0 cur1 sf0 sf1 diff =>
       simp only [List.mem_append, List.mem_map]
       right; exact ⟨(pStar, idx, cur0, cur1, sf0, sf1, diff), FinType.complete _, rfl⟩
+  nodup :=
+    nodup_append_of_disj
+      (nodup_append_of_disj
+        (nodup_map_of_inj (fun _ _ heq => by cases heq; rfl) FinType.nodup)
+        (nodup_map_of_inj (fun x y heq => by cases x; cases y; cases heq; rfl) FinType.nodup)
+        (fun s hs1 hs2 => by
+          rcases List.mem_map.mp hs1 with ⟨_, _, rfl⟩
+          rcases List.mem_map.mp hs2 with ⟨_, _, h⟩; cases h))
+      (nodup_map_of_inj (fun x y heq => by
+        rcases x with ⟨a1,a2,a3,a4,a5,a6,a7⟩; rcases y with ⟨b1,b2,b3,b4,b5,b6,b7⟩
+        cases heq; rfl) FinType.nodup)
+      (fun s hs1 hs2 => by
+        rcases List.mem_map.mp hs2 with ⟨_, _, rfl⟩
+        rcases List.mem_append.mp hs1 with h1 | h2
+        · rcases List.mem_map.mp h1 with ⟨_, _, h⟩; cases h
+        · rcases List.mem_map.mp h2 with ⟨_, _, h⟩; cases h)
 
 /-- Single-step Agreement Invariant for a level-indexed letter tuple. -/
 def OneStepAgree {Γ : Type v} (qs : List QKind)
@@ -3893,5 +3909,107 @@ theorem chainNBA_accepts_iff {A : Type u} {Γ : Type u} {Q : Type w}
     EvalPrefix qs (fun ys => M.Accepts u ys) :=
   ⟨fun h => weakCyclic_to_eval (chainNBA_to_weakCyclic h),
    fun h => weakCyclic_to_chainNBA ((chain_collapse_iff qs M u).2.mp h)⟩
+
+private theorem length_flatMap_const_oc {α : Type u} {β : Type v} (xs : List α) (f : α → List β)
+    (c : Nat) (hf : ∀ x, (f x).length = c) : (xs.flatMap f).length = xs.length * c := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    simp [List.flatMap_cons, List.length_append, hf x, ih, Nat.succ_mul, Nat.add_comm]
+
+private theorem finList_length (n : Nat) : (finList n).length = n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [finList, ih]
+
+private theorem finDepList_const_length {α : Type u} (as : List α) (k : Nat) :
+    (finDepList (F := fun _ : Fin k => α) (fun _ => as)).length = as.length ^ k := by
+  induction k with
+  | zero => simp [finDepList]
+  | succ k ih =>
+    dsimp only [finDepList]
+    rw [length_flatMap_const_oc as _ (as.length ^ k) (fun _ => by simp [ih])]
+    rw [Nat.pow_succ, Nat.mul_comm]
+
+private theorem activeLen_le_max (qs : List QKind) : activeLen qs ≤ max 1 qs.length := by
+  dsimp only [activeLen, activeCoords]
+  have h1 : ((List.finRange qs.length).filter (fun k => qs[k] != .ex)).length ≤ (List.finRange qs.length).length :=
+    List.length_filter_le _ _
+  rw [List.length_finRange] at h1
+  omega
+
+private theorem finType_prod_length {α : Type u} {β : Type v} [FinType α] [FinType β] :
+    (FinType.elems (α := α × β)).length =
+      (FinType.elems (α := α)).length * (FinType.elems (α := β)).length := by
+  change ((FinType.elems (α := α)).flatMap fun a =>
+    (FinType.elems (α := β)).map fun b => (a, b)).length = _
+  exact length_flatMap_const_oc _ _ _ (fun _ => by simp)
+
+private theorem finType_finFun_length {α : Type u} [FinType α] (k : Nat) :
+    (FinType.elems (α := Fin k → α)).length = (FinType.elems (α := α)).length ^ k := by
+  change (finDepList (F := fun _ : Fin k => α) (fun _ => FinType.elems (α := α))).length = _
+  exact finDepList_const_length (FinType.elems (α := α)) k
+
+private theorem finType_fin_length (n : Nat) :
+    (FinType.elems (α := Fin n)).length = n := by
+  change (finList n).length = n
+  exact finList_length n
+
+/-- **Corollary 22 (Exact State-Count Upper Bound of `chainNBA`)**:
+    The explicit `FinType` state enumeration of `ChainState qs Q` has cardinality at most
+    `|Q| + 9 · max(1, ℓ) · |Q|^{3 |J_∞| + 3}`! -/
+theorem chainState_card_le {qs : List QKind} {Q : Type w} [FinType Q] :
+    (FinType.elems (α := ChainState qs Q)).length ≤
+      (FinType.elems (α := Q)).length +
+        9 * max 1 qs.length * (FinType.elems (α := Q)).length ^ (3 * numInf qs + 3) := by
+  have hBool : (FinType.elems (α := Bool)).length = 2 := rfl
+  have hLen : (FinType.elems (α := ChainState qs Q)).length =
+      (FinType.elems (α := Q)).length +
+      (FinType.elems (α := Q)).length ^ (numInf qs + 1) * activeLen qs +
+      (FinType.elems (α := Q)).length ^ (numInf qs + 1) *
+        (activeLen qs *
+          ((FinType.elems (α := Q)).length ^ (numInf qs + 1) *
+            ((FinType.elems (α := Q)).length ^ (numInf qs + 1) * (2 * (2 * 2))))) := by
+    change ((FinType.elems (α := Q)).map ChainState.pref ++
+      (FinType.elems (α := (Fin (numInf qs + 1) → Q) × Fin (activeLen qs))).map _ ++
+      (FinType.elems (α := (Fin (numInf qs + 1) → Q) × Fin (activeLen qs) ×
+        (Fin (numInf qs + 1) → Q) × (Fin (numInf qs + 1) → Q) × Bool × Bool × Bool)).map _).length = _
+    simp only [List.length_append, List.length_map, finType_prod_length,
+      finType_fin_length, hBool, finType_finFun_length]
+  rw [hLen]
+  have hd : activeLen qs ≤ max 1 qs.length := activeLen_le_max qs
+  generalize (FinType.elems (α := Q)).length = q
+  generalize numInf qs = r
+  generalize activeLen qs = d at hd ⊢
+  have hpow3 : q ^ (r + 1) * (q ^ (r + 1) * q ^ (r + 1)) = q ^ (3 * r + 3) := by
+    rw [← Nat.pow_add, ← Nat.pow_add]
+    congr 1; omega
+  have hmid : q ^ (r + 1) * (d * (q ^ (r + 1) * (q ^ (r + 1) * (2 * (2 * 2))))) =
+      8 * d * q ^ (3 * r + 3) := by
+    calc q ^ (r + 1) * (d * (q ^ (r + 1) * (q ^ (r + 1) * (2 * (2 * 2)))))
+        = (2 * (2 * 2)) * d * (q ^ (r + 1) * (q ^ (r + 1) * q ^ (r + 1))) := by
+            simp only [Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm]
+      _ = 8 * d * q ^ (3 * r + 3) := by rw [hpow3]
+  have hbdry : q ^ (r + 1) * d ≤ d * q ^ (3 * r + 3) := by
+    rw [Nat.mul_comm]
+    apply Nat.mul_le_mul_left
+    cases q with
+    | zero =>
+      rw [Nat.zero_pow (by omega), Nat.zero_pow (by omega)]
+      exact Nat.le_refl 0
+    | succ q' =>
+      exact Nat.pow_le_pow_right (Nat.succ_pos q') (by omega)
+  rw [hmid, Nat.add_assoc]
+  apply Nat.add_le_add_left
+  calc q ^ (r + 1) * d + 8 * d * q ^ (3 * r + 3)
+      ≤ d * q ^ (3 * r + 3) + 8 * d * q ^ (3 * r + 3) := Nat.add_le_add_right hbdry _
+    _ = 9 * d * q ^ (3 * r + 3) := by
+        calc d * q ^ (3 * r + 3) + 8 * d * q ^ (3 * r + 3)
+            = (1 + 8) * (d * q ^ (3 * r + 3)) := by
+                rw [Nat.add_mul, Nat.one_mul, Nat.mul_assoc]
+          _ = 9 * d * q ^ (3 * r + 3) := by rw [Nat.mul_assoc]
+    _ ≤ 9 * max 1 qs.length * q ^ (3 * r + 3) := by
+        apply Nat.mul_le_mul_right
+        exact Nat.mul_le_mul_left 9 hd
 
 end AutoQuant

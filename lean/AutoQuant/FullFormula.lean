@@ -61,10 +61,10 @@ structure RelStruct (τ : Type u) (arity : τ → Nat) (U : Type v) where
   nonempty : Nonempty U
   interp : (R : τ) → (Fin (arity R) → U) → Prop
 
-/-- Finite modulo-counting quantifier `∃^{(r, q)} x : P x`:
+/-- Finite modulo-counting quantifier `∃^{(r, q)} x : P x` (with `0 ≤ r < q`, `q ≥ 2`):
     `{x ∈ U | P x}` is finite and has cardinality `≡ r (mod q)`. -/
 def ExistsMod (U : Type v) (r q : Nat) (P : U → Prop) : Prop :=
-  ∃ L : List U, L.Nodup ∧ (∀ x : U, P x ↔ x ∈ L) ∧ L.length % q = r
+  r < q ∧ 2 ≤ q ∧ ∃ L : List U, L.Nodup ∧ (∀ x : U, P x ↔ x ∈ L) ∧ L.length % q = r
 
 /-- Full syntax of `FO[∃, ∃∞, ∃^ram, ∃^{>ℵ_0}, MOD]` indexed by free-variable count `k`.
     Bound variables are appended at the right (`snoc1` / `snoc2`), matching the track
@@ -1034,9 +1034,9 @@ theorem not_existsInf_iff_mod2 {U : Type v} (P : U → Prop) :
     rcases hFin with ⟨L, hnd, hmem⟩
     have hmod : L.length % 2 = 0 ∨ L.length % 2 = 1 := by omega
     rcases hmod with h0 | h1
-    · exact Or.inl ⟨L, hnd, hmem, h0⟩
-    · exact Or.inr ⟨L, hnd, hmem, h1⟩
-  · rintro (⟨L, _, hmem, _⟩ | ⟨L, _, hmem, _⟩) ⟨u, hinj, huP⟩
+    · exact Or.inl ⟨by decide, by decide, L, hnd, hmem, h0⟩
+    · exact Or.inr ⟨by decide, by decide, L, hnd, hmem, h1⟩
+  · rintro (⟨_, _, L, _, hmem, _⟩ | ⟨_, _, L, _, hmem, _⟩) ⟨u, hinj, huP⟩
     · rcases list_dup_of_lt_length L (fun i : Fin (L.length + 1) => u i.val)
         (Nat.lt_succ_self L.length) (fun i => (hmem (u i.val)).mp (huP i.val)) with ⟨i, j, hij, heq⟩
       have := hinj heq; omega
@@ -1173,6 +1173,21 @@ theorem projWordTuple_conv {Γ : Type v} {m k : Nat} (args : Fin m → Fin k)
       rw [ite_neg (hdrop N hge), List.append_nil]
       exact ih hge
 
+private theorem nodup_getElem_inj {α : Type u} :
+    ∀ {L : List α}, L.Nodup → ∀ {i j : Nat} (hi : i < L.length) (hj : j < L.length),
+      L[i]'hi = L[j]'hj → i = j
+  | [], _, _, _, hi, _, _ => absurd hi (Nat.not_lt_zero _)
+  | _ :: _, _, 0, 0, _, _, _ => rfl
+  | _ :: _, hnd, 0, _ + 1, _, _, h => by
+    simp only [List.getElem_cons_zero, List.getElem_cons_succ] at h
+    exact absurd (by rw [h]; exact List.getElem_mem _) (List.nodup_cons.mp hnd).1
+  | _ :: _, hnd, _ + 1, 0, _, _, h => by
+    simp only [List.getElem_cons_zero, List.getElem_cons_succ] at h
+    exact absurd (by rw [← h]; exact List.getElem_mem _) (List.nodup_cons.mp hnd).1
+  | _ :: _, hnd, _ + 1, _ + 1, hi, hj, h =>
+    congrArg Nat.succ (nodup_getElem_inj (List.nodup_cons.mp hnd).2
+      (Nat.lt_of_succ_lt_succ hi) (Nat.lt_of_succ_lt_succ hj) (by simpa using h))
+
 /-- General finite function space `FinType (α → β)` for arbitrary finite types `α, β`. -/
 noncomputable instance instFinTypeFun {α : Type u} {β : Type v} [FinType α] [FinType β] :
     FinType (α → β) := by
@@ -1180,7 +1195,17 @@ noncomputable instance instFinTypeFun {α : Type u} {β : Type v} [FinType α] [
   have hmem : ∀ a : α, ∃ i : Fin L.length, L[i.val]'i.isLt = a := fun a => list_mem_get (FinType.complete a)
   let idx : α → Fin L.length := fun a => Classical.choose (hmem a)
   let ofFin : (Fin L.length → β) → (α → β) := fun g a => g (idx a)
-  refine ⟨(FinType.elems (α := Fin L.length → β)).map ofFin, fun f => ?_⟩
+  have hidx_get : ∀ i : Fin L.length, idx (L[i.val]'i.isLt) = i := fun i => by
+    have hspec : L[(idx (L[i.val]'i.isLt)).val]'(idx (L[i.val]'i.isLt)).isLt = L[i.val]'i.isLt :=
+      Classical.choose_spec (hmem (L[i.val]'i.isLt))
+    exact Fin.ext (nodup_getElem_inj (FinType.nodup (α := α)) _ _ hspec)
+  have hofFin_inj : ∀ g1 g2, ofFin g1 = ofFin g2 → g1 = g2 := fun g1 g2 heq => by
+    funext i
+    have h := congrFun heq (L[i.val]'i.isLt)
+    dsimp only [ofFin] at h
+    rwa [hidx_get i] at h
+  refine ⟨(FinType.elems (α := Fin L.length → β)).map ofFin, fun f => ?_,
+    nodup_map_of_inj hofFin_inj FinType.nodup⟩
   rw [List.mem_map]
   refine ⟨fun i => f (L[i.val]'i.isLt), FinType.complete _, ?_⟩
   funext a
@@ -2281,7 +2306,7 @@ theorem word_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
   intro k φ hNo
   induction φ with
   | bot =>
-    refine ⟨PUnit, ⟨[PUnit.unit], fun x => by cases x; simp⟩, wordBotNFA Γ _, fun z => ?_⟩
+    refine ⟨PUnit, ⟨[PUnit.unit], fun x => by cases x; simp, by simp⟩, wordBotNFA Γ _, fun z => ?_⟩
     constructor
     · rintro ⟨_, _, h, _, _⟩; exact nomatch h
     · rintro ⟨_, h⟩; exact nomatch h
@@ -3368,11 +3393,40 @@ theorem treeEqNFTA_accepts_tconv {Γ : Type v} {rk : Γ → Nat} {QU : Type v}
   · rintro ⟨⟨q, hacc, hU⟩, heq⟩
     exact ⟨q, hacc, (hrun_eq (maxFin (fun l => optHeight (some (ts l)))) (fun l => some (ts l)) hval q (Nat.le_refl _)).mpr ⟨hU, congrArg some heq⟩⟩
 
+/-- Non-vacuous automaton certificate for a closed tree sentence `φ : Formula arity 0`:
+    every closed quantifier subformula (`∃`, `∃∞`, `∃^ram`) carries an explicit compiled
+    finite-state `SyncNFTA` whose fringe set (`E_exists`, `E_inf`, `E_ram`) decides its truth value. -/
+inductive TreeClosedCert {τ : Type u} {arity : τ → Nat} {Γ : Type v} {rk : Γ → Nat} [FinType Γ]
+    (P : TreePres τ arity Γ rk) : Formula arity 0 → Prop where
+  | bot : TreeClosedCert P .bot
+  | or {φ ψ : Formula arity 0} : TreeClosedCert P φ → TreeClosedCert P ψ → TreeClosedCert P (.or φ ψ)
+  | and {φ ψ : Formula arity 0} : TreeClosedCert P φ → TreeClosedCert P ψ → TreeClosedCert P (.and φ ψ)
+  | neg {φ : Formula arity 0} : TreeClosedCert P φ → TreeClosedCert P (.neg φ)
+  | ex {φ : Formula arity 1} (Q : Type v) [FinType Q] (M : SyncNFTA Γ rk Q 1) :
+      (∀ ts : Fin 1 → RTree Γ rk, M.Accepts (tconvFull ts) ↔
+        ∃ hU : (∀ i, P.M_U.Accepts (tconv1 (ts i))), φ.eval P.toStruct (fun i => ⟨ts i, hU i⟩)) →
+      ((∃ q : Q, M.acc q ∧ E_exists M q) ↔
+        (Formula.ex φ).eval P.toStruct (fun i => absurd i.isLt (Nat.not_lt_zero _))) →
+      TreeClosedCert P (.ex φ)
+  | exInf {φ : Formula arity 1} (Q : Type v) [FinType Q] (M : SyncNFTA Γ rk Q 1) :
+      (∀ ts : Fin 1 → RTree Γ rk, M.Accepts (tconvFull ts) ↔
+        ∃ hU : (∀ i, P.M_U.Accepts (tconv1 (ts i))), φ.eval P.toStruct (fun i => ⟨ts i, hU i⟩)) →
+      ((∃ q : Q, M.acc q ∧ E_inf M q) ↔
+        (Formula.exInf φ).eval P.toStruct (fun i => absurd i.isLt (Nat.not_lt_zero _))) →
+      TreeClosedCert P (.exInf φ)
+  | exRam {φ : Formula arity 2} (Q : Type v) [FinType Q] (M : SyncNFTA Γ rk Q 2) :
+      (∀ ts : Fin 2 → RTree Γ rk, M.Accepts (tconvFull ts) ↔
+        ∃ hU : (∀ i, P.M_U.Accepts (tconv1 (ts i))), φ.eval P.toStruct (fun i => ⟨ts i, hU i⟩)) →
+      ((∃ q : Q, M.acc q ∧ E_ram M q) ↔
+        (Formula.exRam φ).eval P.toStruct (fun i => absurd i.isLt (Nat.not_lt_zero _))) →
+      TreeClosedCert P (.exRam φ)
+
 /-- Compiled form of a `k`-variable formula over a tree-automatic presentation:
-    a Boolean truth value when `k = 0` (closed sentence), or a finite-state `SyncNFTA` when `k ≥ 1`. -/
+    a non-vacuous fringe-automaton certificate (`TreeClosedCert`) when `k = 0`,
+    or a finite-state `SyncNFTA` when `k ≥ 1`. -/
 def TreeFormulaSpec {τ : Type u} {arity : τ → Nat} {Γ : Type v} {rk : Γ → Nat} [FinType Γ]
     (P : TreePres τ arity Γ rk) : {k : Nat} → Formula arity k → Prop
-  | 0, φ => ∃ b : Bool, (b = true ↔ φ.eval P.toStruct (fun i => absurd i.isLt (Nat.not_lt_zero _)))
+  | 0, φ => TreeClosedCert P φ
   | k + 1, φ =>
     ∃ (Q : Type v) (_ : FinType Q) (M : SyncNFTA Γ rk Q (k + 1)),
       ∀ ts : Fin (k + 1) → RTree Γ rk,
@@ -3383,8 +3437,9 @@ def TreeFormulaSpec {τ : Type u} {arity : τ → Nat} {Γ : Type v} {rk : Γ �
 /-- **End-to-End Full-Formula Compilation Theorem for Tree-Automatic Structures (`prop:tree-upper`)**:
     For ANY injective tree-automatic presentation `P` (with non-zero relation arities) and ANY
     full formula `φ : Formula arity k` in `FO[∃, ∃∞, ∃^ram]` (arbitrary alternation depth!),
-    `φ` compiles to an exact finite-state `SyncNFTA` (for `k ≥ 1`) or exact truth value (for `k = 0`),
-    wired directly into `treeExistsNFTA_iff`, `treeInfNFTA_iff`, `treeRamNFTA_iff`, and their closed forms. -/
+    `φ` compiles to an exact finite-state `SyncNFTA` (for `k ≥ 1`) or a non-vacuous fringe-automaton
+    certificate `TreeClosedCert P φ` (for `k = 0`), wired directly into `treeExistsNFTA_iff`,
+    `treeInfNFTA_iff`, `treeRamNFTA_iff`, and their closed forms. -/
 theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v} {rk : Γ → Nat}
     [FinType Γ] (P : TreePres τ arity Γ rk) (hArity : ∀ R : τ, 0 < arity R) :
     ∀ {k : Nat} (φ : Formula arity k), NoUncMod φ → TreeFormulaSpec P φ := by
@@ -3394,9 +3449,9 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
   induction φ with
   | @bot k =>
     cases k with
-    | zero => exact ⟨false, by simp [Formula.eval]⟩
+    | zero => exact .bot
     | succ k' =>
-      refine ⟨PUnit, ⟨[PUnit.unit], fun x => by cases x; simp⟩, treeBotNFTA Γ rk (k' + 1), fun ts => ?_⟩
+      refine ⟨PUnit, ⟨[PUnit.unit], fun x => by cases x; simp, by simp⟩, treeBotNFTA Γ rk (k' + 1), fun ts => ?_⟩
       constructor
       · rintro ⟨_, h, _⟩; exact nomatch h
       · rintro ⟨_, h⟩; exact nomatch h
@@ -3417,10 +3472,7 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
       exact ⟨fun ⟨hU, hR⟩ => ⟨hU, hR⟩, fun ⟨hU, hR⟩ => ⟨hU, hR⟩⟩
   | @or k φ ψ ih1 ih2 =>
     cases k with
-    | zero =>
-      rcases ih1 hNo.1 with ⟨b1, hb1⟩
-      rcases ih2 hNo.2 with ⟨b2, hb2⟩
-      exact ⟨b1 || b2, by simp only [Bool.or_eq_true, hb1, hb2, Formula.eval]⟩
+    | zero => exact .or (ih1 hNo.1) (ih2 hNo.2)
     | succ k' =>
       rcases ih1 hNo.1 with ⟨Q1, fQ1, M1, hM1⟩
       rcases ih2 hNo.2 with ⟨Q2, fQ2, M2, hM2⟩
@@ -3432,10 +3484,7 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
              fun ⟨hU, h⟩ => h.elim (fun h1 => Or.inl ⟨hU, h1⟩) (fun h2 => Or.inr ⟨hU, h2⟩)⟩
   | @and k φ ψ ih1 ih2 =>
     cases k with
-    | zero =>
-      rcases ih1 hNo.1 with ⟨b1, hb1⟩
-      rcases ih2 hNo.2 with ⟨b2, hb2⟩
-      exact ⟨b1 && b2, by simp only [Bool.and_eq_true, hb1, hb2, Formula.eval]⟩
+    | zero => exact .and (ih1 hNo.1) (ih2 hNo.2)
     | succ k' =>
       rcases ih1 hNo.1 with ⟨Q1, fQ1, M1, hM1⟩
       rcases ih2 hNo.2 with ⟨Q2, fQ2, M2, hM2⟩
@@ -3446,10 +3495,7 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
       exact ⟨fun ⟨⟨hU, h1⟩, ⟨_, h2⟩⟩ => ⟨hU, h1, h2⟩, fun ⟨hU, h1, h2⟩ => ⟨⟨hU, h1⟩, ⟨hU, h2⟩⟩⟩
   | @neg k φ ih =>
     cases k with
-    | zero =>
-      rcases ih hNo with ⟨b1, hb1⟩
-      refine ⟨!b1, ?_⟩
-      cases b1 <;> simp [Formula.eval] at hb1 ⊢ <;> exact hb1
+    | zero => exact .neg (ih hNo)
     | succ k' =>
       rcases ih hNo with ⟨Q1, fQ1, M1, hM1⟩
       letI : FinType Q1 := fQ1
@@ -3461,8 +3507,8 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
     letI : FinType Q1 := fQ1
     cases k with
     | zero =>
-      refine ⟨decide (∃ q : Q1, M1.acc q ∧ E_exists M1 q), ?_⟩
-      rw [decide_eq_true_eq, ← tree_exists_closed_iff M1]
+      refine TreeClosedCert.ex Q1 M1 hM1 ?_
+      rw [← tree_exists_closed_iff M1]
       constructor
       · rintro ⟨s, hs⟩
         have hpad : padTree1 0 s = tconvFull (fun _ : Fin 1 => s) := by
@@ -3515,8 +3561,8 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
     letI : FinType Q1 := fQ1
     cases k with
     | zero =>
-      refine ⟨decide (∃ q : Q1, M1.acc q ∧ E_inf M1 q), ?_⟩
-      rw [decide_eq_true_eq, ← tree_inf_closed_iff M1]
+      refine TreeClosedCert.exInf Q1 M1 hM1 ?_
+      rw [← tree_inf_closed_iff M1]
       constructor
       · rintro ⟨s, hinj, hs⟩
         have hpad : ∀ n, padTree1 0 (s n) = tconvFull (fun _ : Fin 1 => s n) := fun n => by
@@ -3577,8 +3623,8 @@ theorem tree_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type v
     letI : FinType Q1 := fQ1
     cases k with
     | zero =>
-      refine ⟨decide (∃ q : Q1, M1.acc q ∧ E_ram M1 q), ?_⟩
-      rw [decide_eq_true_eq, ← tree_ram_closed_iff M1]
+      refine TreeClosedCert.exRam Q1 M1 hM1 ?_
+      rw [← tree_ram_closed_iff M1]
       have hpad : ∀ s1 s2 : RTree Γ rk,
           padTree2 0 s1 s2 = tconvFull (snoc2 (fun i : Fin 0 => absurd i.isLt (Nat.not_lt_zero _)) s1 s2) := by
         intro s1 s2; dsimp only [padTree2, tconvFull]; congr 1
@@ -3871,7 +3917,7 @@ theorem omegaLiftNBA_accepts {Γ Q : Type v} {m k : Nat} (M : OmegaNBA Γ Q m)
 
 instance omegaUnivNBA_finType {Γ QU : Type v} [FinType QU] (M_U : OmegaNBA Γ QU 1) :
     (k : Nat) → FinType (omegaUnivNBA M_U k).1
-  | 0 => ⟨[PUnit.unit], fun x => by cases x; exact List.mem_cons_self⟩
+  | 0 => ⟨[PUnit.unit], fun x => by cases x; exact List.mem_cons_self, by simp⟩
   | k + 1 =>
     letI : FinType (omegaUnivNBA M_U k).1 := omegaUnivNBA_finType M_U k
     inferInstance
@@ -4180,7 +4226,7 @@ theorem omega_fullFormula_compile {τ : Type u} {arity : τ → Nat} {Γ : Type 
               φ.eval P.toStruct (fun i => ⟨u i, hU i⟩) := by
   letI : FinType P.QU := P.finQU
   letI : ∀ R, FinType (P.QR R) := P.finQR
-  letI : FinType PUnit := ⟨[PUnit.unit], fun x => by cases x; simp⟩
+  letI : FinType PUnit := ⟨[PUnit.unit], fun x => by cases x; simp, by simp⟩
   have compileBool : ∀ (F : {k : Nat} → Formula arity k → Prop),
       (∀ {k : Nat} (φ : Formula arity k), F φ →
         ∃ (Q : Type v) (_ : FinType Q) (M : OmegaNBA Γ Q k),

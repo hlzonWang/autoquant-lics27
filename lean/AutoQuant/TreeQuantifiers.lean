@@ -60,9 +60,28 @@ theorem mem_finDepList :
         | zero => exact absurd rfl h
         | succ v => rfl
 
+theorem nodup_finDepList :
+    ∀ {r : Nat} {F : Fin r → Type u} (ls : (j : Fin r) → List (F j)),
+      (∀ j, (ls j).Nodup) → (finDepList ls).Nodup
+  | 0, _, _, _ => by simp [finDepList]
+  | r + 1, F, ls, hnd =>
+    nodup_flatMap_of_disj
+      (fun x => nodup_map_of_inj (fun f1 f2 heq => by
+        funext j
+        have h := congrFun heq j.succ
+        simpa [Fin.succ] using h) (nodup_finDepList (fun j => ls j.succ) (fun j => hnd j.succ)))
+      (fun x1 x2 hne g hg1 hg2 => by
+        rcases List.mem_map.mp hg1 with ⟨f1, _, rfl⟩
+        rcases List.mem_map.mp hg2 with ⟨f2, _, heq⟩
+        have h0 := congrFun heq ⟨0, Nat.zero_lt_succ r⟩
+        simp at h0
+        exact hne h0.symm)
+      (hnd ⟨0, Nat.zero_lt_succ r⟩)
+
 instance {r : Nat} {F : Fin r → Type u} [∀ j, FinType (F j)] : FinType ((j : Fin r) → F j) where
   elems := finDepList (fun j => FinType.elems (α := F j))
   complete := mem_finDepList _ (fun _ x => FinType.complete x)
+  nodup := nodup_finDepList _ (fun _j => FinType.nodup)
 
 /-- Sequence `Fin r → Option α` into `Option (Fin r → α)`. -/
 def seqOptionFin {α : Type u} : {r : Nat} → (Fin r → Option α) → Option (Fin r → α)
@@ -457,7 +476,15 @@ def shapeTreeFinType {A : Type u} {rkA : A → Nat} (β : Type v) [FinType β] :
         cases s with
         | node val sub =>
           simp only [List.mem_flatMap, List.mem_map]
-          exact ⟨val, FinType.complete val, sub, FinType.complete sub, rfl⟩ }
+          exact ⟨val, FinType.complete val, sub, FinType.complete sub, rfl⟩
+      nodup :=
+        nodup_flatMap_of_disj
+          (fun val => nodup_map_of_inj (fun _ _ heq => by cases heq; rfl) FinType.nodup)
+          (fun v1 v2 hne s hs1 hs2 => by
+            rcases List.mem_map.mp hs1 with ⟨_, _, rfl⟩
+            rcases List.mem_map.mp hs2 with ⟨_, _, heq⟩
+            cases heq; exact hne rfl)
+          FinType.nodup }
 
 instance {A : Type u} {rkA : A → Nat} {β : Type v} [FinType β] {base : RTree A rkA} :
     FinType (ShapeTree β base) :=
@@ -486,7 +513,15 @@ def fringeFinType {Γ : Type u} {rk : Γ → Nat} {k : Nat} (X : Type v) [FinTyp
         cases fr with
         | mk loc sub =>
           simp only [List.mem_flatMap, List.mem_map]
-          exact ⟨loc, FinType.complete loc, sub, FinType.complete sub, rfl⟩ }
+          exact ⟨loc, FinType.complete loc, sub, FinType.complete sub, rfl⟩
+      nodup :=
+        nodup_flatMap_of_disj
+          (fun loc => nodup_map_of_inj (fun _ _ heq => by cases heq; rfl) FinType.nodup)
+          (fun l1 l2 hne fr h1 h2 => by
+            rcases List.mem_map.mp h1 with ⟨_, _, rfl⟩
+            rcases List.mem_map.mp h2 with ⟨_, _, heq⟩
+            cases heq; exact hne rfl)
+          FinType.nodup }
 
 instance {Γ : Type u} {rk : Γ → Nat} {k : Nat} {X : Type v} [FinType X]
     {base : RTree (Fin k → Option Γ) (tupleRk rk)} {w : ShapeTree (Option Γ) base} :

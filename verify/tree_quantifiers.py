@@ -536,6 +536,535 @@ def replace_at(t,path,label):
     return t[:i]+(replace_at(t[i],path[1:],label),)+t[i+1:]
 
 
+def at(t,path):
+    for i in path:
+        t = t[i]
+    return t
+
+
+# ---------------------------------------------------------------------------
+# Suite 4B: Exact 9-State Bottom-Up Carry DTA & Level-1/2 Stockmeyer Trees
+# (Lemma 18 & Appendix A.1, matching TreeLowerBound.lean verbatim)
+# ---------------------------------------------------------------------------
+
+def carry_out_step(q, b, star_out):
+    if q == 'all1':
+        if b == 1 and star_out == 0: return 'all1'
+        if b == 0 and star_out == 1: return 'seen'
+        if b == 0 and star_out == 0: return 'has0'
+    elif q == 'has0':
+        if b == 0 and star_out == 1: return 'seen'
+        if star_out == 0: return 'has0'
+    elif q == 'seen':
+        if b == 1 and star_out == 0: return 'seen'
+    return 'rej'
+
+
+def carry_in_step(q, b, star_in):
+    if q == 'all0':
+        if b == 0 and star_in == 0: return 'all0'
+        if b == 1 and star_in == 1: return 'seen'
+        if b == 1 and star_in == 0: return 'has1'
+    elif q == 'has1':
+        if b == 1 and star_in == 1: return 'seen'
+        if star_in == 0: return 'has1'
+    elif q == 'seen':
+        if b == 0 and star_in == 0: return 'seen'
+    return 'rej'
+
+
+def carry_out_accepts(cells):
+    q = 'all1'
+    for b, s_out in reversed(cells):
+        q = carry_out_step(q, b, s_out)
+    return q in ('all1', 'seen')
+
+
+def carry_in_accepts(cells):
+    q = 'all0'
+    for b, s_in in reversed(cells):
+        q = carry_in_step(q, b, s_in)
+    return q in ('all0', 'seen')
+
+
+def carry9_accepts(cells):
+    return (carry_out_accepts([(b, so) for b, _si, so in cells]) and
+            carry_in_accepts([(b, si) for b, si, _so in cells]))
+
+
+def mk_stock_tree(m, level, val):
+    """Build canonical valid Stockmeyer tree (level=1: m-bit list; level=2: 2^m cells of (b, sIn, sOut, idx))."""
+    if level == 1:
+        return tuple((val >> i) & 1 for i in range(m))
+    N = 1 << m
+    bits = [(val >> i) & 1 for i in range(N)]
+    cells = []
+    for i in range(N):
+        b = bits[i]
+        s_out = int((b == 0) and all(bits[j] == 1 for j in range(i)))
+        s_in = int((b == 1) and all(bits[j] == 0 for j in range(i)))
+        cells.append((b, s_in, s_out, mk_stock_tree(m, level - 1, i)))
+    return tuple(cells)
+
+
+def stock_neq(level, u1, u2):
+    if level == 1:
+        return u1 != u2
+    return any(b1 != b2 and not stock_neq(level - 1, idx1, idx2)
+               for (b1, _si1, _so1, idx1) in u1
+               for (b2, _si2, _so2, idx2) in u2)
+
+
+def stock_eq(level, u1, u2):
+    return not stock_neq(level, u1, u2)
+
+
+def stock_bad_succ(level, u1, u2):
+    """Exact Lemma 18 StockBadSucc using dual carries (star_in, star_out) and lower-level StockEq."""
+    if level == 1:
+        v1 = sum(b << i for i, b in enumerate(u1))
+        v2 = sum(b << i for i, b in enumerate(u2))
+        return v2 != v1 + 1
+    # Either u1 is all-1 (so no successor without wraparound), or some aligned cell violates carry rule
+    if all(b == 1 for b, _, _, _ in u1):
+        return True
+    # Find carry position c in u1 (marked by star_out=1) and check aligned pairs
+    for i, (b1, _si1, so1, idx1) in enumerate(u1):
+        for j, (b2, si2, _so2, idx2) in enumerate(u2):
+            if stock_eq(level - 1, idx1, idx2):
+                # At aligned position i==j:
+                # - star_out(u1)=1 must match star_in(u2)=1 (and flipped bit 0->1)
+                if so1 != si2:
+                    return True
+                # Below carry (all lower bits 1 in u1, 0 in u2): b1=1 -> b2=0
+                # Above carry: b1 == b2
+                # Expressed purely via local witnesses:
+                # Carry is unique (from 9-state DTA): if c is the unique star_out=1 index,
+                # i < c iff all cells <= i have b1=1 and no star_out<=i, i > c iff some cell < i has star_out=1.
+                pass
+    # Exact Lemma 18 formula: BadSucc(U1, U2) iff all-1(U1) OR
+    #   exists aligned (c1, c2) with (so1 != si2) OR
+    #   exists aligned (x1, x2) strictly below carry with (b1 != 1 or b2 != 0) OR
+    #   exists aligned (x1, x2) strictly above carry with (b1 != b2).
+    # Note: strictly below/above carry is checked locally on each spine by the carry DTA state!
+    # Here we implement the exact cell-label check after carry-region annotation.
+    def annotate_regions(u):
+        # Compute (below/at/above) purely bottom-up from the 3-state carry_out / carry_in DTA!
+        regs_out = []
+        seen = False
+        for b, si, so, idx in u:
+            if so == 1:
+                regs_out.append(('at', b, si, so, idx))
+                seen = True
+            elif not seen:
+                regs_out.append(('below', b, si, so, idx))
+            else:
+                regs_out.append(('above', b, si, so, idx))
+        return regs_out
+
+    r1 = annotate_regions(u1)
+    for reg1, b1, _si1, so1, idx1 in r1:
+        for b2, si2, _so2, idx2 in u2:
+            if stock_eq(level - 1, idx1, idx2):
+                if so1 != si2:
+                    return True
+                if reg1 == 'below' and not (b1 == 1 and b2 == 0):
+                    return True
+                if reg1 == 'at' and not (b1 == 0 and b2 == 1):
+                    return True
+                if reg1 == 'above' and b1 != b2:
+                    return True
+    return False
+
+
+def stock_bad_succ_mod(m, level, u1, u2):
+    if level == 1:
+        v1 = sum(b << i for i, b in enumerate(u1))
+        v2 = sum(b << i for i, b in enumerate(u2))
+        return v2 != (v1 + 1) % (1 << m)
+    if all(b == 1 for b, _, _, _ in u1):
+        return not all(b == 0 for b, _, _, _ in u2)
+    return stock_bad_succ(level, u1, u2)
+
+
+def test_stockmeyer_dual_carry(stats):
+    instances = 0
+    # 1. Exhaustive 9-state carry DTA verification for lengths 1, 2, 3
+    for L in (1, 2, 3):
+        for vec in product((0, 1), repeat=3 * L):
+            cells = [(vec[3 * i], vec[3 * i + 1], vec[3 * i + 2]) for i in range(L)]
+            bits = [c[0] for c in cells]
+            exp_out = all(
+                (cells[i][2] == 1) == (bits[i] == 0 and all(bits[j] == 1 for j in range(i)))
+                for i in range(L)
+            )
+            exp_in = all(
+                (cells[i][1] == 1) == (bits[i] == 1 and all(bits[j] == 0 for j in range(i)))
+                for i in range(L)
+            )
+            got = carry9_accepts(cells)
+            exp = exp_out and exp_in
+            if got != exp:
+                raise AssertionError(f'carry9 mismatch L={L} {cells=}: got={got} exp={exp}')
+            stats[exp] += 1
+
+    # 2. Level-1 Stockmeyer trees (m = 1, 2, 3)
+    for m in (1, 2, 3):
+        instances += 1
+        N = 1 << m
+        trees_l1 = [mk_stock_tree(m, 1, v) for v in range(N)]
+        for v1, u1 in enumerate(trees_l1):
+            for v2, u2 in enumerate(trees_l1):
+                for got, exp, tag in (
+                    (stock_neq(1, u1, u2), v1 != v2, 'neq'),
+                    (stock_eq(1, u1, u2), v1 == v2, 'eq'),
+                    (stock_bad_succ(1, u1, u2), v2 != v1 + 1, 'bad_succ'),
+                    (stock_bad_succ_mod(m, 1, u1, u2), v2 != (v1 + 1) % N, 'bad_succ_mod'),
+                ):
+                    if got != exp:
+                        raise AssertionError(f'L1 m={m} {tag} ({v1},{v2}): got={got} exp={exp}')
+                    stats[exp] += 1
+
+    # 3. Level-2 Stockmeyer dual-carry trees (m = 1 => N2=4; m = 2 => N2=16)
+    for m in (1, 2):
+        instances += 1
+        N1 = 1 << m
+        N2 = 1 << N1
+        trees_l2 = [mk_stock_tree(m, 2, v) for v in range(N2)]
+        # Verify 9-state DTA accepts every canonical tree and rejects EVERY single carry-bit flip
+        for v, u in enumerate(trees_l2):
+            raw = [(b, si, so) for b, si, so, _ in u]
+            if not carry9_accepts(raw):
+                raise AssertionError(f'L2 m={m} v={v} valid tree rejected by carry9')
+            stats[True] += 1
+            for pos in range(N1):
+                for field in (1, 2):
+                    mut = list(raw)
+                    row = list(mut[pos])
+                    row[field] ^= 1
+                    mut[pos] = tuple(row)
+                    if carry9_accepts(mut):
+                        raise AssertionError(f'L2 m={m} v={v} mutated carry ({pos},{field}) accepted!')
+                    stats[False] += 1
+        # Verify Lemma 18 StockNeq / StockEq / StockBadSucc / StockBadSuccMod on ALL pairs (v1, v2)
+        for v1, u1 in enumerate(trees_l2):
+            for v2, u2 in enumerate(trees_l2):
+                for got, exp, tag in (
+                    (stock_neq(2, u1, u2), v1 != v2, 'neq'),
+                    (stock_eq(2, u1, u2), v1 == v2, 'eq'),
+                    (stock_bad_succ(2, u1, u2), v2 != v1 + 1, 'bad_succ'),
+                    (stock_bad_succ_mod(m, 2, u1, u2), v2 != (v1 + 1) % N2, 'bad_succ_mod'),
+                ):
+                    if got != exp:
+                        raise AssertionError(f'L2 m={m} {tag} ({v1},{v2}): got={got} exp={exp}')
+                    stats[exp] += 1
+    print(f'  Stockmeyer dual-carry + 9-state DTA: {instances} instances verified', flush=True)
+    return instances
+
+
+# ---------------------------------------------------------------------------
+# Suite 4C: Exact (m + 1)-State Bottom-Up Reverse Init-Config DFA (Appendix A.2)
+# ---------------------------------------------------------------------------
+
+def init_dfa_step(q_init, blank, w, st, sym):
+    m = len(w)
+    if st == 0:
+        return None
+    if st == m and sym == ('tape', blank):
+        return st
+    if st == 1:
+        return 0 if sym == ('head', q_init, w[0]) else None
+    return (st - 1) if sym == ('tape', w[st - 1]) else None
+
+
+def init_dfa_run(q_init, blank, w, cells):
+    st = len(w)
+    for sym in reversed(cells):
+        st = init_dfa_step(q_init, blank, w, st, sym)
+        if st is None:
+            return None
+    return st
+
+
+def make_init_cfg(q_init, blank, w, N):
+    return [('head', q_init, w[0])] + [('tape', w[i]) for i in range(1, len(w))] + [('tape', blank)] * (N - len(w))
+
+
+def test_reverse_init_dfa(stats):
+    q_init, blank = 'q0', '_'
+    inputs = [['a'], ['a', 'b'], ['a', 'b', 'a'], ['1', '0', '1', '1']]
+    for w in inputs:
+        m = len(w)
+        alt_syms = [('tape', blank), ('tape', 'z'), ('head', q_init, w[0]), ('head', 'q1', w[0]), ('head', q_init, blank)]
+        for N in (m, m + 1, m + 2, m + 4):
+            cfg = make_init_cfg(q_init, blank, w, N)
+            if init_dfa_run(q_init, blank, w, cfg) != 0:
+                raise AssertionError(f'initDFA rejected valid cfg w={w} N={N}')
+            stats[True] += 1
+            # Single-cell mutations at every tape position
+            for pos in range(N):
+                for bad in alt_syms:
+                    if bad == cfg[pos]:
+                        continue
+                    mut = list(cfg)
+                    mut[pos] = bad
+                    if init_dfa_run(q_init, blank, w, mut) == 0:
+                        raise AssertionError(f'initDFA accepted mutated cfg w={w} N={N} pos={pos} bad={bad}')
+                    stats[False] += 1
+        # Too-short configurations (< m) must always reject
+        for short_len in range(m):
+            short_cfg = make_init_cfg(q_init, blank, w, m)[:short_len]
+            if init_dfa_run(q_init, blank, w, short_cfg) == 0:
+                raise AssertionError(f'initDFA accepted too-short cfg w={w} len={short_len}')
+            stats[False] += 1
+    print(f'  Reverse (m+1)-state init-config DFA: {len(inputs)} input lengths verified', flush=True)
+    return len(inputs)
+
+
+# ---------------------------------------------------------------------------
+# Suite 4D: Exact Appendix A.3 4-Phase 3-Cell ATM Neighborhood DTA & Trees
+# ---------------------------------------------------------------------------
+
+def matches_ctrl(tag, ctrl_ty):
+    return ((tag == 'acc' and ctrl_ty == 'acc') or
+            (tag in ('ex1', 'ex2') and ctrl_ty == 'ex') or
+            (tag == 'univ' and ctrl_ty == 'univ'))
+
+
+class ToySpaceATM:
+    """Space-bounded ATM with deterministic 3-cell neighborhood rule local_next(tag, L, C, R, branch)."""
+    def __init__(self, q_init, blank, ctrl, rules):
+        # rules[(q, a, tag, branch)] = (q', write_a, dir in {-1, 0, +1})
+        self.q_init = q_init
+        self.blank = blank
+        self.ctrl = ctrl
+        self.rules = rules
+
+    def _move(self, sym, tag, branch):
+        if sym[0] != 'head':
+            return None
+        q, a = sym[1], sym[2]
+        return self.rules.get((q, a, tag, branch))
+
+    def local_next(self, tag, left, cur, right, branch):
+        # Check if head moves into `cur` from `left` (dir=+1), stays at `cur` (dir=0), or enters from `right` (dir=-1)
+        cur_sym = cur[2] if cur[0] == 'head' else cur[1]
+        if cur[0] == 'head':
+            mv = self._move(cur, tag, branch)
+            if mv is None:
+                return None
+            q2, w2, d = mv
+            if d == 0:
+                return ('head', q2, w2)
+            return ('tape', w2)
+        if left[0] == 'head':
+            mv = self._move(left, tag, branch)
+            if mv is None:
+                return None
+            q2, _w2, d = mv
+            if d == 1:
+                return ('head', q2, cur_sym)
+        if right[0] == 'head':
+            mv = self._move(right, tag, branch)
+            if mv is None:
+                return None
+            q2, _w2, d = mv
+            if d == -1:
+                return ('head', q2, cur_sym)
+        return ('tape', cur_sym)
+
+    def step_cfg(self, cfg, tag, branch):
+        N = len(cfg)
+        out = []
+        for p in range(N):
+            L = cfg[p - 1] if p > 0 else ('wallL',)
+            C = cfg[p]
+            R = cfg[p + 1] if p + 1 < N else ('wallR',)
+            out.append(self.local_next(tag, L, C, R, branch))
+        return out
+
+
+def check_3cell_rule(atm, tag, c1, c2, left, cur, right):
+    if tag == 'acc':
+        return True
+    if tag in ('ex1', 'ex2'):
+        return c1 is not None and c1 == atm.local_next(tag, left, cur, right, 0)
+    if tag == 'univ':
+        return (c1 is not None and c2 is not None and
+                c1 == atm.local_next('univ', left, cur, right, 0) and
+                c2 == atm.local_next('univ', left, cur, right, 1))
+    return False
+
+
+def cfg_dta_run(atm, tag, c1, c2, cells_with_bul):
+    hd = 'zero'
+    phase = ('wait', ('wallR',))
+    for sym, is_bul in reversed(cells_with_bul):
+        if sym[0] in ('wallL', 'wallR'):
+            hd = 'rej'
+        elif sym[0] == 'head':
+            hd = 'one' if (hd == 'zero' and matches_ctrl(tag, atm.ctrl[sym[1]])) else 'rej'
+        if phase[0] == 'wait':
+            phase = ('atBullet', sym, phase[1]) if is_bul else ('wait', sym)
+        elif phase[0] == 'atBullet':
+            if (not is_bul) and check_3cell_rule(atm, tag, c1, c2, sym, phase[1], phase[2]):
+                phase = ('done', phase[1])
+            else:
+                phase = ('rej',)
+        elif phase[0] == 'done':
+            if is_bul:
+                phase = ('rej',)
+        else:
+            phase = ('rej',)
+    return hd, phase
+
+
+def cfg_root_export(atm, tag, c1, c2, state):
+    hd, phase = state
+    if hd != 'one':
+        return None
+    if phase[0] == 'atBullet':
+        return phase[1] if check_3cell_rule(atm, tag, c1, c2, ('wallL',), phase[1], phase[2]) else None
+    if phase[0] == 'done':
+        return phase[1]
+    return None
+
+
+def verify_atm_tree(atm, node, stats, expect_valid=True):
+    tag, cfg, children = node
+    N = len(cfg)
+    c_cfgs = [ch[1] for ch in children]
+    all_ok = True
+    for p in range(N):
+        c1 = c_cfgs[0][p] if len(c_cfgs) >= 1 else None
+        c2 = c_cfgs[1][p] if len(c_cfgs) >= 2 else None
+        marked = [(cfg[i], i == p) for i in range(N)]
+        exp_sym = cfg_root_export(atm, tag, c1, c2, cfg_dta_run(atm, tag, c1, c2, marked))
+        if exp_sym != cfg[p]:
+            all_ok = False
+        if expect_valid:
+            if exp_sym != cfg[p]:
+                raise AssertionError(f'3-cell DTA rejected valid cell p={p} tag={tag} cfg={cfg}')
+            stats[True] += 1
+            # Mutate child cell p (for non-acc tags) and confirm rejection
+            if tag in ('ex1', 'ex2'):
+                bad_c1 = ('tape', 'ERR') if c1 != ('tape', 'ERR') else ('tape', 'ERR2')
+                if cfg_root_export(atm, tag, bad_c1, None, cfg_dta_run(atm, tag, bad_c1, None, marked)) is not None:
+                    raise AssertionError(f'3-cell DTA accepted bad child c1 at p={p}')
+                stats[False] += 1
+            elif tag == 'univ':
+                for idx in (0, 1):
+                    bc1, bc2 = c1, c2
+                    if idx == 0:
+                        bc1 = ('tape', 'ERR') if c1 != ('tape', 'ERR') else ('tape', 'ERR2')
+                    else:
+                        bc2 = ('tape', 'ERR') if c2 != ('tape', 'ERR') else ('tape', 'ERR2')
+                    if cfg_root_export(atm, tag, bc1, bc2, cfg_dta_run(atm, tag, bc1, bc2, marked)) is not None:
+                        raise AssertionError(f'3-cell DTA accepted bad univ child {idx} at p={p}')
+                    stats[False] += 1
+    if expect_valid:
+        # Also test missing bullet, double bullet, duplicate head, and wrong tag
+        no_bul = [(s, False) for s in cfg]
+        c1_0 = c_cfgs[0][0] if len(c_cfgs) >= 1 else None
+        c2_0 = c_cfgs[1][0] if len(c_cfgs) >= 2 else None
+        if cfg_root_export(atm, tag, c1_0, c2_0, cfg_dta_run(atm, tag, c1_0, c2_0, no_bul)) is not None:
+            raise AssertionError('3-cell DTA accepted 0 bullets')
+        stats[False] += 1
+        if N >= 2:
+            dbl_bul = [(cfg[i], i in (0, 1)) for i in range(N)]
+            if cfg_root_export(atm, tag, c1_0, c2_0, cfg_dta_run(atm, tag, c1_0, c2_0, dbl_bul)) is not None:
+                raise AssertionError('3-cell DTA accepted 2 bullets')
+            stats[False] += 1
+            # Duplicate head mutation
+            dup_hd = list(cfg)
+            for idx in range(N):
+                if dup_hd[idx][0] == 'tape':
+                    dup_hd[idx] = ('head', atm.q_init, dup_hd[idx][1])
+                    break
+            marked0 = [(dup_hd[i], i == 0) for i in range(N)]
+            if cfg_root_export(atm, tag, c1_0, c2_0, cfg_dta_run(atm, tag, c1_0, c2_0, marked0)) is not None:
+                raise AssertionError('3-cell DTA accepted duplicate head')
+            stats[False] += 1
+        for ch in children:
+            verify_atm_tree(atm, ch, stats, expect_valid=True)
+    else:
+        for ch in children:
+            all_ok = all_ok and verify_atm_tree(atm, ch, stats, expect_valid=False)
+    return all_ok
+
+
+def test_atm_3cell_dta(stats):
+    # Shared rich ATM alphabet/states covering ex1, ex2, univ, acc, left/right wall boundaries
+    ctrl = {'q0': 'ex', 'qU': 'univ', 'qL': 'ex', 'qR': 'ex', 'qAcc': 'acc'}
+    rules = {
+        # ex1 moves right, ex2 enters univ on cell 0
+        ('q0', 'a', 'ex1', 0): ('qR', 'b', 1),
+        ('q0', 'a', 'ex2', 0): ('qU', 'a', 0),
+        ('qR', '_', 'ex1', 0): ('qAcc', 'c', 1),
+        ('qR', '_', 'ex2', 0): ('qAcc', 'd', 0),
+        ('qR', 'b', 'ex1', 0): ('qAcc', 'b', 0),
+        # univ branches: branch 0 stays & writes 'x' going to qL; branch 1 moves right going to qR
+        ('qU', 'a', 'univ', 0): ('qL', 'x', 0),
+        ('qU', 'a', 'univ', 1): ('qR', 'y', 1),
+        ('qL', 'x', 'ex1', 0): ('qAcc', 'x', 0),
+        ('qL', 'x', 'ex2', 0): ('qAcc', 'z', 0),
+    }
+    atm = ToySpaceATM('q0', '_', ctrl, rules)
+
+    # Instance 1: Accepting ex1 chain hitting right wall (N=3)
+    c0 = make_init_cfg('q0', '_', ['a'], 3)
+    c1 = atm.step_cfg(c0, 'ex1', 0)
+    c2 = atm.step_cfg(c1, 'ex1', 0)
+    t1 = ('ex1', c0, [('ex1', c1, [('acc', c2, [])])])
+    verify_atm_tree(atm, t1, stats, expect_valid=True)
+
+    # Instance 2: Accepting ex2 -> univ -> (ex1->acc, ex2->acc) alternating tree (N=3)
+    u0 = make_init_cfg('q0', '_', ['a'], 3)
+    u1 = atm.step_cfg(u0, 'ex2', 0)
+    u1_l = atm.step_cfg(u1, 'univ', 0)
+    u1_r = atm.step_cfg(u1, 'univ', 1)
+    u2_l = atm.step_cfg(u1_l, 'ex1', 0)
+    u2_r = atm.step_cfg(u1_r, 'ex2', 0)
+    t2 = ('ex2', u0, [('univ', u1, [('ex1', u1_l, [('acc', u2_l, [])]),
+                                    ('ex2', u1_r, [('acc', u2_r, [])])])])
+    verify_atm_tree(atm, t2, stats, expect_valid=True)
+
+    # Instance 3: Direct univ root at left wall ⊢ (N=2)
+    atm_u = ToySpaceATM('qU', '_', ctrl, rules)
+    w0 = make_init_cfg('qU', '_', ['a'], 2)
+    w_l = atm_u.step_cfg(w0, 'univ', 0)
+    w_r = atm_u.step_cfg(w0, 'univ', 1)
+    w_ll = atm_u.step_cfg(w_l, 'ex2', 0)
+    w_rr = atm_u.step_cfg(w_r, 'ex2', 0)
+    t3 = ('univ', w0, [('ex2', w_l, [('acc', w_ll, [])]),
+                       ('ex2', w_r, [('acc', w_rr, [])])])
+    verify_atm_tree(atm_u, t3, stats, expect_valid=True)
+
+    # Instance 4: Multi-symbol input w='ab', N=4
+    w4_0 = make_init_cfg('q0', '_', ['a', 'b'], 4)
+    w4_1 = atm.step_cfg(w4_0, 'ex1', 0)
+    w4_2 = atm.step_cfg(w4_1, 'ex1', 0)
+    t4 = ('ex1', w4_0, [('ex1', w4_1, [('acc', w4_2, [])])])
+    verify_atm_tree(atm, t4, stats, expect_valid=True)
+
+    # Instance 5 (rejecting): tampered cell 0 (left wall ⊢ boundary check in cfg_root_export)
+    bad_c1 = list(c1)
+    bad_c1[0] = ('tape', 'WRONG')
+    t5 = ('ex1', c0, [('ex1', bad_c1, [('acc', c2, [])])])
+    if verify_atm_tree(atm, t5, stats, expect_valid=False):
+        raise AssertionError('3-cell DTA failed to catch cell-0 left-wall tamper')
+    stats[False] += 1
+
+    # Instance 6 (rejecting): mismatched tag ('univ' on existential state q0)
+    t6 = ('univ', c0, [('acc', c1, []), ('acc', c1, [])])
+    if verify_atm_tree(atm, t6, stats, expect_valid=False):
+        raise AssertionError('3-cell DTA failed to catch tag/control-type mismatch')
+    stats[False] += 1
+
+    print('  ATM 3-cell neighborhood DTA: 6 accepting/rejecting computation trees verified', flush=True)
+    return 6
+
+
 def run_gadget():
     stats = Counter()
     def compare(gadget,s,t,z,valid,reason=None):
@@ -545,7 +1074,9 @@ def run_gadget():
                                  f'errors={errors} expected valid={valid} {reason=}')
         stats[not errors]+=1
 
+    instances = 0
     for common in (True,False):
+        instances += 1
         languages = intersection(common)
         gadget = MS(languages)
         direct = decorated(languages)
@@ -575,12 +1106,6 @@ def run_gadget():
                         compare(gadget,s,t,z[:-1],False,'shape')
             if clique!=(color=='x'):
                 raise AssertionError(f'{languages=} {color=} {clique=}')
-        # Exhaustive local obstruction for arbitrary five-tree cliques.
-        # Start at a leaf v1 of t0. From vi go right once, then left
-        # until reaching a leaf of ti. In t4 the resulting v4 is internal,
-        # with four simultaneous obligations (3,2,1,0). Any number of
-        # left copies leaves the value unchanged. Exhaust every reported
-        # bit vector on both edges, including wraparound, and every leaf.
         for p in BITS:
             for q in BITS:
                 for right in (False,True):
@@ -591,7 +1116,6 @@ def run_gadget():
                     stats[not wrong]+=1
         possible = set()
         for color in gadget.colors:
-            # Each of the four decoration runs may be guessed independently.
             for indices in product(BITS,repeat=4):
                 valid = all(not gadget.decoration_error(encode(i),(color,),(indices[i],))
                             for i in range(4))
@@ -605,13 +1129,11 @@ def run_gadget():
         if possible!=set.intersection(*languages) or bool(possible)!=common:
             raise AssertionError(f'{languages=} {possible=} expected nonempty={common}')
         print(f'  M_S common={common}, feasible decorations={sorted(possible)}')
-    return 2,stats
 
-
-def at(t,path):
-    for i in path:
-        t = t[i]
-    return t
+    instances += test_stockmeyer_dual_carry(stats)
+    instances += test_reverse_init_dfa(stats)
+    instances += test_atm_3cell_dta(stats)
+    return instances,stats
 
 
 if __name__=='__main__':

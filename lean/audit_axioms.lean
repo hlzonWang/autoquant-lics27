@@ -43,9 +43,16 @@ def auditAll : CoreM Unit := do
 -- Explicit axiom verification on the flagship theorems of the three newly mechanized modules
 #print axioms AutoQuant.combNBTA_sound
 #print axioms AutoQuant.combNBTA_complete_of_comb
+#print axioms AutoQuant.combNBTA_complete_of_clique
+#print axioms AutoQuant.combNBTA_exists_iff_clique
+#print axioms AutoQuant.rawCombNBTA_exists_iff_clique
+#print axioms AutoQuant.combStateList_nodup
+#print axioms AutoQuant.combHashTransList_nodup
+#print axioms AutoQuant.chainState_card_le
 #print axioms AutoQuant.ternary_counterexample_accepted
 #print axioms AutoQuant.ternaryDTA_has_ramsey
 #print axioms AutoQuant.lemma18_stockmeyer_local
+#print axioms AutoQuant.initDFARun_accepts_iff
 #print axioms AutoQuant.lemma27_global_soundness
 #print axioms AutoQuant.theorem3_succinct_bglz_iff
 #print axioms AutoQuant.theorem3_pure_ramsey_pad_iff
@@ -56,3 +63,7 @@ def auditAll : CoreM Unit := do
 #print axioms AutoQuant.phiUndecPure_inSigma8
 #print axioms AutoQuant.prop28_minsky_iff_phiUndec
 #print axioms AutoQuant.prop28_pure_ramsey_iff
+#print axioms AutoQuant.view4StateList_length
+#print axioms AutoQuant.view4Aut_unique_and_exact
+#print axioms AutoQuant.view5StateList_length
+#print axioms AutoQuant.view5Aut_unique_and_exact

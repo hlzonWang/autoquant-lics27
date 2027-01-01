@@ -72,22 +72,70 @@ theorem strictMono_of_unbounded (P : Nat → Prop) (h : ∀ N, ∃ n ≥ N, P n)
 
 /-! ## 1. Finite Types (`FinType`) -/
 
-/-- A type equipped with an exhaustive finite list of elements. -/
+/-- A type equipped with a duplicate-free exhaustive finite list of elements,
+    so `(FinType.elems (α := α)).length` equals the exact set cardinality `|α|`. -/
 class FinType (α : Type u) where
   elems : List α
   complete : ∀ a : α, a ∈ elems
+  nodup : elems.Nodup
+
+theorem nodup_map_of_inj {α : Type u} {β : Type v} {f : α → β}
+    (hinj : ∀ a1 a2, f a1 = f a2 → a1 = a2) :
+    ∀ {xs : List α}, xs.Nodup → (xs.map f).Nodup
+  | [], _ => List.nodup_nil
+  | a :: xs, h => by
+    rw [List.nodup_cons] at h
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨fun hmem => ?_, nodup_map_of_inj hinj h.2⟩
+    rcases List.mem_map.mp hmem with ⟨b, hb, hfab⟩
+    exact h.1 (hinj b a hfab ▸ hb)
+
+theorem nodup_append_of_disj {α : Type u} {xs ys : List α}
+    (hx : xs.Nodup) (hy : ys.Nodup) (hdisj : ∀ a ∈ xs, a ∉ ys) :
+    (xs ++ ys).Nodup :=
+  List.nodup_append.mpr ⟨hx, hy, fun a ha _b hb hab => hdisj a ha (hab ▸ hb)⟩
+
+theorem nodup_flatMap_of_disj {α : Type u} {β : Type v} {f : α → List β}
+    (hf : ∀ a, (f a).Nodup)
+    (hdisj : ∀ a1 a2, a1 ≠ a2 → ∀ b, b ∈ f a1 → b ∉ f a2) :
+    ∀ {xs : List α}, xs.Nodup → (xs.flatMap f).Nodup
+  | [], _ => List.nodup_nil
+  | a :: xs, h => by
+    rw [List.nodup_cons] at h
+    rw [List.flatMap_cons]
+    refine nodup_append_of_disj (hf a) (nodup_flatMap_of_disj hf hdisj h.2) (fun b hb hmem => ?_)
+    rcases List.mem_flatMap.mp hmem with ⟨a', ha', hba'⟩
+    exact hdisj a a' (fun heq => h.1 (heq ▸ ha')) b hb hba'
+
+theorem nodup_filterMap_of_inj {α : Type u} {β : Type v} {f : α → Option β}
+    (hinj : ∀ a1 a2 b, f a1 = some b → f a2 = some b → a1 = a2) :
+    ∀ {xs : List α}, xs.Nodup → (xs.filterMap f).Nodup
+  | [], _ => List.nodup_nil
+  | a :: xs, h => by
+    rw [List.nodup_cons] at h
+    dsimp only [List.filterMap]
+    cases hfa : f a with
+    | none => exact nodup_filterMap_of_inj hinj h.2
+    | some b =>
+      rw [List.nodup_cons]
+      refine ⟨fun hmem => ?_, nodup_filterMap_of_inj hinj h.2⟩
+      rcases List.mem_filterMap.mp hmem with ⟨a', ha', hfa'⟩
+      exact h.1 (hinj a' a b hfa' hfa ▸ ha')
 
 instance : FinType Unit where
   elems := [()]
   complete := fun () => by simp
+  nodup := by simp
 
 instance : FinType Empty where
   elems := []
   complete := fun e => nomatch e
+  nodup := List.nodup_nil
 
 instance : FinType Bool where
   elems := [false, true]
   complete := fun b => by cases b <;> simp
+  nodup := by simp
 
 def finList : (n : Nat) → List (Fin n)
   | 0 => []
@@ -101,9 +149,19 @@ theorem mem_finList : ∀ {n : Nat} (i : Fin n), i ∈ finList n
     right
     exact ⟨⟨k, Nat.lt_of_succ_lt_succ hk⟩, mem_finList _, rfl⟩
 
+theorem nodup_finList : ∀ n : Nat, (finList n).Nodup
+  | 0 => List.nodup_nil
+  | n + 1 => by
+    rw [finList, List.nodup_cons]
+    refine ⟨fun h => ?_, nodup_map_of_inj (fun _ _ heq => Fin.ext (Nat.succ.inj (congrArg Fin.val heq))) (nodup_finList n)⟩
+    rcases List.mem_map.mp h with ⟨i, _, hi⟩
+    have := congrArg Fin.val hi
+    simp [Fin.succ] at this
+
 instance (n : Nat) : FinType (Fin n) where
   elems := finList n
   complete := mem_finList
+  nodup := nodup_finList n
 
 instance [FinType α] : FinType (Option α) where
   elems := none :: (FinType.elems (α := α)).map some
@@ -114,6 +172,11 @@ instance [FinType α] : FinType (Option α) where
       simp only [List.mem_cons, List.mem_map]
       right
       exact ⟨a, FinType.complete a, rfl⟩
+  nodup := by
+    rw [List.nodup_cons]
+    refine ⟨fun h => ?_, nodup_map_of_inj (fun _ _ heq => Option.some.inj heq) FinType.nodup⟩
+    rcases List.mem_map.mp h with ⟨_, _, hne⟩
+    cases hne
 
 instance [FinType α] [FinType β] : FinType (α × β) where
   elems := (FinType.elems (α := α)).flatMap fun a =>
@@ -121,6 +184,14 @@ instance [FinType α] [FinType β] : FinType (α × β) where
   complete := fun (a, b) => by
     simp only [List.mem_flatMap, List.mem_map]
     exact ⟨a, FinType.complete a, b, FinType.complete b, rfl⟩
+  nodup :=
+    nodup_flatMap_of_disj
+      (fun a => nodup_map_of_inj (fun _ _ heq => (Prod.mk.inj heq).2) FinType.nodup)
+      (fun a1 a2 hne b hb1 hb2 => by
+        rcases List.mem_map.mp hb1 with ⟨_, _, rfl⟩
+        rcases List.mem_map.mp hb2 with ⟨_, _, h⟩
+        exact hne (Prod.mk.inj h).1.symm)
+      FinType.nodup
 
 instance [FinType α] [FinType β] : FinType (α ⊕ β) where
   elems := (FinType.elems (α := α)).map Sum.inl ++ (FinType.elems (α := β)).map Sum.inr
@@ -132,6 +203,14 @@ instance [FinType α] [FinType β] : FinType (α ⊕ β) where
     | inr b =>
       simp only [List.mem_append, List.mem_map]
       right; exact ⟨b, FinType.complete b, rfl⟩
+  nodup :=
+    nodup_append_of_disj
+      (nodup_map_of_inj (fun _ _ heq => Sum.inl.inj heq) FinType.nodup)
+      (nodup_map_of_inj (fun _ _ heq => Sum.inr.inj heq) FinType.nodup)
+      (fun x hx hy => by
+        rcases List.mem_map.mp hx with ⟨_, _, rfl⟩
+        rcases List.mem_map.mp hy with ⟨_, _, h⟩
+        cases h)
 
 /-- Finite enumeration of functions `Fin k → α`. -/
 def finFunList {α : Type u} (as : List α) : (k : Nat) → List (Fin k → α)
@@ -165,9 +244,27 @@ theorem mem_finFunList {α : Type u} (as : List α) (has : ∀ a : α, a ∈ as)
       dsimp only
       omega
 
+theorem nodup_finFunList {α : Type u} {as : List α} (hnd : as.Nodup) :
+    ∀ k : Nat, (finFunList as k).Nodup
+  | 0 => by simp [finFunList]
+  | k + 1 =>
+    nodup_flatMap_of_disj
+      (fun a => nodup_map_of_inj (fun f1 f2 heq => by
+        funext j
+        have h := congrFun heq ⟨j.val + 1, Nat.succ_lt_succ j.isLt⟩
+        simpa using h) (nodup_finFunList hnd k))
+      (fun a1 a2 hne g hg1 hg2 => by
+        rcases List.mem_map.mp hg1 with ⟨f1, _, rfl⟩
+        rcases List.mem_map.mp hg2 with ⟨f2, _, heq⟩
+        have h0 := congrFun heq ⟨0, Nat.zero_lt_succ k⟩
+        simp at h0
+        exact hne h0.symm)
+      hnd
+
 instance {α : Type u} [FinType α] (k : Nat) : FinType (Fin k → α) where
   elems := finFunList (FinType.elems (α := α)) k
   complete := mem_finFunList (FinType.elems (α := α)) FinType.complete
+  nodup := nodup_finFunList FinType.nodup k
 
 /-- Finite enumeration of lists of exact length `L` over `α`. -/
 def listOfLen {α : Type u} (as : List α) : (L : Nat) → List {l : List α // l.length = L}
@@ -186,20 +283,45 @@ theorem mem_listOfLen {α : Type u} (as : List α) (has : ∀ a : α, a ∈ as) 
     have hl : l.length = L := by simpa using h
     exact ⟨a, has a, ⟨l, hl⟩, mem_listOfLen as has ⟨l, hl⟩, rfl⟩
 
+theorem nodup_listOfLen {α : Type u} {as : List α} (hnd : as.Nodup) :
+    ∀ L : Nat, (listOfLen as L).Nodup
+  | 0 => by simp [listOfLen]
+  | L + 1 =>
+    nodup_flatMap_of_disj
+      (fun a => nodup_map_of_inj (fun x1 x2 heq => by
+        rcases x1 with ⟨l1, h1⟩; rcases x2 with ⟨l2, h2⟩
+        have h := congrArg Subtype.val heq
+        exact Subtype.ext (List.cons.inj h).2) (nodup_listOfLen hnd L))
+      (fun a1 a2 hne x hx1 hx2 => by
+        rcases List.mem_map.mp hx1 with ⟨⟨l1, _⟩, _, rfl⟩
+        rcases List.mem_map.mp hx2 with ⟨⟨l2, _⟩, _, heq⟩
+        have h := congrArg Subtype.val heq
+        exact hne (List.cons.inj h).1.symm)
+      hnd
+
 instance {α : Type u} [FinType α] (L : Nat) : FinType {l : List α // l.length = L} where
   elems := listOfLen (FinType.elems (α := α)) L
   complete := mem_listOfLen (FinType.elems (α := α)) FinType.complete
+  nodup := nodup_listOfLen FinType.nodup L
 
 /-- Finite enumeration of subtypes `{x : α // P x}` via classical filtering. -/
 noncomputable instance {α : Type u} [FinType α] (P : α → Prop) : FinType {x : α // P x} := by
   classical
   exact {
-    elems := (FinType.elems (α := α)).attach.filterMap fun ⟨a, _⟩ =>
+    elems := (FinType.elems (α := α)).filterMap fun a =>
       if h : P a then some ⟨a, h⟩ else none
     complete := fun ⟨a, ha⟩ => by
-      simp only [List.mem_filterMap, List.mem_attach, true_and]
-      refine ⟨⟨a, FinType.complete a⟩, ?_⟩
-      simp [ha]
+      simp only [List.mem_filterMap]
+      exact ⟨a, FinType.complete a, by simp [ha]⟩
+    nodup := nodup_filterMap_of_inj (fun a1 a2 b h1 h2 => by
+      by_cases hp1 : P a1
+      · simp [hp1] at h1
+        by_cases hp2 : P a2
+        · simp [hp2] at h2
+          rw [← h1] at h2
+          exact (congrArg Subtype.val h2).symm
+        · simp [hp2] at h2
+      · simp [hp1] at h1) FinType.nodup
   }
 
 /-! ## 2. Pigeonhole Principles -/

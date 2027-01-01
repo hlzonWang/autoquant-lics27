@@ -1379,10 +1379,12 @@ theorem countTrue_effTarget_block {Mv Dv Lv Z G C : Nat → Bool} {m : Nat → N
     simp [effTarget, hz, hZf]
 
 /-- **Sparse-`Z` Truncated Unbounding Kernel (`R_{lim,v}^{sel}`, Appendix B.2)**:
-    Wired directly to `selLimNBA` from `OmegaRamseyUndec.lean`! -/
+    Enforces `Z ⊆ M_v`, `S ⊆ Z`, and wires directly to the 12-state `selLimNBA` from `OmegaRamseyUndec.lean`! -/
 def selLimViewRel {M : MinskyMachine} (Mv Dv Lv : Nat → Bool)
     (Z G C S x y : OmegaWord M) : Prop :=
   isBitWord Z ∧ isBitWord G ∧ isBitWord C ∧ isBitWord S ∧ isBitWord x ∧ isBitWord y ∧
+  (∀ t, toBoolWord Z t = true → Mv t = true) ∧
+  (∀ t, toBoolWord S t = true → toBoolWord Z t = true) ∧
   selLimNBA.Accepts
     (fun t => (Mv t, effTarget Mv Dv Lv (toBoolWord Z) (toBoolWord G) (toBoolWord C) t, toBoolWord S t))
     (pairTracks (toBoolWord x) (toBoolWord y))
@@ -1391,7 +1393,7 @@ def selLimViewRel {M : MinskyMachine} (Mv Dv Lv : Nat → Bool)
 theorem selLimViewRel_irrefl {M : MinskyMachine} (Mv Dv Lv : Nat → Bool)
     (Z G C S x : OmegaWord M) :
     ¬ selLimViewRel Mv Dv Lv Z G C S x x := by
-  rintro ⟨_, _, _, _, _, _, hacc⟩
+  rintro ⟨_, _, _, _, _, _, _, _, hacc⟩
   exact selLimRel_irrefl _ _ _ _ ((selLimNBA_accepts_iff _ _ _ _ _).mp hacc)
 
 /-- Depth-1 boundedness kernel `R_{d1,v}^{sel}` (wired directly to `selLimNBA` on `(M_v, D_v)`). -/
@@ -1446,8 +1448,9 @@ def ViewAltRel {M : MinskyMachine} (Mv : Nat → Bool) (U V : OmegaWord M) : Pro
       (∀ t, toBoolWord U t = true ↔ ∃ r, t = m (u r)) ∧
       (∀ t, toBoolWord V t = true ↔ ∃ r, t = m (v r))
 
-def ViewSubRel {M : MinskyMachine} (Lv : Nat → Bool) (G : OmegaWord M) : Prop :=
-  isBitWord G ∧ ∀ t, toBoolWord G t = true → Lv t = true
+def ViewSubRel {M : MinskyMachine} (Mv Lv : Nat → Bool) (U G : OmegaWord M) : Prop :=
+  isBitWord U ∧ isBitWord G ∧
+  ∀ t, toBoolWord G t = true → Lv t = true ∧ inZBlock Mv (toBoolWord U) t = true
 
 def ViewChoiceRel {M : MinskyMachine} (Mv Dv : Nat → Bool) (U C : OmegaWord M) : Prop :=
   isBitWord U ∧ isBitWord C ∧
@@ -1470,8 +1473,8 @@ def ViewPairRel {M : MinskyMachine} (Mv : Nat → Bool) (U V ZU ZV : OmegaWord M
 def ViewAlmostConstSem {M : MinskyMachine} (Mv Dv Lv : Nat → Bool) : Prop :=
   (¬ ∃ S : OmegaWord M, ExistsRam (OmegaWord M) (d1SelViewRel Mv Dv S)) ∧
   ∀ U V G1 : OmegaWord M,
-    (ViewAltRel Mv U V ∧ ViewSubRel Lv G1) →
-    ∃ G2 : OmegaWord M, ViewSubRel Lv G2 ∧
+    (ViewAltRel Mv U V ∧ ViewSubRel Mv Lv U G1) →
+    ∃ G2 : OmegaWord M, ViewSubRel Mv Lv V G2 ∧
       ∀ Ca : OmegaWord M, ViewChoiceRel Mv Dv U Ca →
         ∃ Cb : OmegaWord M, ViewChoiceRel Mv Dv V Cb ∧
           ∀ ZU ZV : OmegaWord M, ViewPairRel Mv U V ZU ZV →
@@ -1531,11 +1534,13 @@ theorem almostConstView_iff {M : MinskyMachine} {Mv Dv Lv : Nat → Bool} {m : N
     simp only [vecOfSub, T, viewTreeSeq, List.getElem_map, List.getElem_finRange, Fin.val_cast, childLeafCount]
     dsimp only [countTrue]
     exact countTrueLen_le_of_imp _ _ _ _ (fun _ _ _ h => (Bool.and_eq_true _ _).mp h |>.1)
-  -- Helper: realize ANY `g ≤ T ∘ u` as a bit-word `G` with `ViewSubRel Lv G` and `vecOfSub u G = g`!
+  -- Helper: realize ANY `g ≤ T ∘ u` as a bit-word `G` with `ViewSubRel Mv Lv U G` and `vecOfSub u G = g`!
   have hrealize_sub : ∀ (u : Nat → Nat), Function.Injective u →
+      ∀ (U : OmegaWord M), isBitWord U →
+      (∀ t, toBoolWord U t = true ↔ ∃ r, t = m (u r)) →
       ∀ (g : VecSeq), VecLe g (fun r => T (u r)) →
-        ∃ G : OmegaWord M, ViewSubRel Lv G ∧ vecOfSub u G = g := by
-    intro u huInj g hgLe
+        ∃ G : OmegaWord M, ViewSubRel Mv Lv U G ∧ vecOfSub u G = g := by
+    intro u huInj U hUb hUiff g hgLe
     -- Define `G` on each block `u r` and child `j` by picking the first `(g r)[j]` `L_v`-positions.
     let gBool : Nat → Bool := fun t =>
       if hex : ∃ r, m (u r) ≤ t ∧ t < m (u r + 1) then
@@ -1548,12 +1553,17 @@ theorem almostConstView_iff {M : MinskyMachine} {Mv Dv Lv : Nat → Bool} {m : N
             nthTrueLen Lv (d2Pos m Dv (u r) j) (d2End m Dv (u r) j - d2Pos m Dv (u r) j) idx = t)
         else false
       else false
-    refine ⟨ofBoolWord gBool, ⟨ofBoolWord_isBit gBool, fun t ht => ?_⟩, ?_⟩
+    refine ⟨ofBoolWord gBool, ⟨hUb, ofBoolWord_isBit gBool, fun t ht => ?_⟩, ?_⟩
     · rw [toBoolWord_ofBoolWord] at ht
       dsimp only [gBool] at ht
       split at ht
-      · split at ht
-        · exact ((Bool.and_eq_true _ _).mp ht).1
+      · rename_i hex
+        have hspec := Classical.choose_spec hex
+        have hinU : inZBlock Mv (toBoolWord U) t = true := by
+          rw [inZBlock_inside hW.starts (u (Classical.choose hex)) t hspec.1 hspec.2]
+          exact (hUiff _).mpr ⟨Classical.choose hex, rfl⟩
+        split at ht
+        · exact ⟨((Bool.and_eq_true _ _).mp ht).1, hinU⟩
         · exact nomatch ht
       · exact nomatch ht
     · funext r
@@ -1769,9 +1779,22 @@ theorem almostConstView_iff {M : MinskyMachine} {Mv Dv Lv : Nat → Bool} {m : N
         rw [← exists_existsRam_selLim_omegaWord Mv _ m hW.starts]
         constructor
         · rintro ⟨S, f, hinj, hcl⟩
-          exact ⟨S, f, hinj, fun i j hij => let h := hcl i j hij; ⟨h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩⟩
+          exact ⟨S, f, hinj, fun i j hij => let h := hcl i j hij; ⟨h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2⟩⟩
         · rintro ⟨S, f, hinj, hcl⟩
-          exact ⟨S, f, hinj, fun i j hij => let h := hcl i j hij; ⟨hZb, hGb, hCb, h.1, h.2.1, h.2.2.1, h.2.2.2⟩⟩
+          have hZMv : ∀ t, toBoolWord ZW t = true → Mv t = true := fun t ht => by
+            rcases (hWiff t).mp (hZsub t ht) with ⟨r, rfl⟩
+            exact (hW.starts.2 (m (wIdx r))).mpr ⟨wIdx r, rfl⟩
+          have hSZ : ∀ t, toBoolWord S t = true → toBoolWord ZW t = true := fun t hSt => by
+            have hrel := (selLimNBA_accepts_iff _ _ _ _ _).mp (hcl 0 1 (by omega)).2.2.2
+            rcases hrel with ⟨m', hm', hSM, _, _, hUniqAll, _⟩
+            have hmEq := selStarts_unique hW.starts hm'
+            rcases (hW.starts.2 t).mp (hSM t hSt) with ⟨k, rfl⟩
+            have hUk := hUniqAll k
+            rw [← hmEq k, ← hmEq (k + 1), ite_eq_left hSt] at hUk
+            rcases hUk.1 with ⟨p, hp1, hp2, hEff, _, _⟩
+            have hz := ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp ((Bool.and_eq_true _ _).mp hEff).1).1).1
+            rwa [inZBlock_inside hW.starts k p hp1 hp2] at hz
+          exact ⟨S, f, hinj, fun i j hij => let h := hcl i j hij; ⟨hZb, hGb, hCb, h.1, h.2.1, h.2.2.1, hZMv, hSZ, h.2.2.2⟩⟩
       rw [hEquiv]
       constructor
       · intro hnot
@@ -1883,12 +1906,12 @@ theorem almostConstView_iff {M : MinskyMachine} {Mv Dv Lv : Nat → Bool} {m : N
       rw [toBoolWord_ofBoolWord]; dsimp only [uBool]; rw [decide_eq_true_eq]
     have hViff : ∀ t, toBoolWord V t = true ↔ ∃ r, t = m (v r) := fun t => by
       rw [toBoolWord_ofBoolWord]; dsimp only [vBool]; rw [decide_eq_true_eq]
-    rcases hrealize_sub u huInj g1 hg1Le with ⟨G1, hG1Sub, hG1Eq⟩
+    rcases hrealize_sub u huInj U (ofBoolWord_isBit _) hUiff g1 hg1Le with ⟨G1, hG1Sub, hG1Eq⟩
     have hAltUV : ViewAltRel Mv U V := ⟨ofBoolWord_isBit _, ofBoolWord_isBit _, m, hW.starts, u, v, hAlt, hUiff, hViff⟩
     rcases hAll U V G1 ⟨hAltUV, hG1Sub⟩ with ⟨G2, hG2Sub, hMixSem⟩
     refine ⟨vecOfSub v G2, hvecOfSub_le v G2, ?_⟩
     rw [← hG1Eq]
-    exact (hMix_iff u v hAlt U V G1 G2 (ofBoolWord_isBit _) (ofBoolWord_isBit _) hG1Sub.1 hG2Sub.1 hUiff hViff).mp hMixSem
+    exact (hMix_iff u v hAlt U V G1 G2 (ofBoolWord_isBit _) (ofBoolWord_isBit _) hG1Sub.2.1 hG2Sub.2.1 hUiff hViff).mp hMixSem
   · rintro ⟨hBdd, hAllMix⟩
     refine ⟨hBnd_eq.mpr hBdd, fun U V G1 ⟨hAltUV, hG1Sub⟩ => ?_⟩
     rcases hAltUV with ⟨hUb, hVb, m', hm', u, v, hAlt, hUiff', hViff'⟩
@@ -1898,10 +1921,10 @@ theorem almostConstView_iff {M : MinskyMachine} {Mv Dv Lv : Nat → Bool} {m : N
     have hViff : ∀ t, toBoolWord V t = true ↔ ∃ r, t = m (v r) := fun t => by
       rw [hViff']; simp only [← hmEq]
     rcases hAllMix u v hAlt (vecOfSub u G1) (hvecOfSub_le u G1) with ⟨g2, hg2Le, hmix⟩
-    rcases hrealize_sub v (strictMono_inj (alternating_step_v hAlt)) g2 hg2Le with ⟨G2, hG2Sub, hG2Eq⟩
+    rcases hrealize_sub v (strictMono_inj (alternating_step_v hAlt)) V hVb hViff g2 hg2Le with ⟨G2, hG2Sub, hG2Eq⟩
     refine ⟨G2, hG2Sub, ?_⟩
     rw [← hG2Eq] at hmix
-    exact (hMix_iff u v hAlt U V G1 G2 hUb hVb hG1Sub.1 hG2Sub.1 hUiff hViff).mpr hmix
+    exact (hMix_iff u v hAlt U V G1 G2 hUb hVb hG1Sub.2.1 hG2Sub.2.1 hUiff hViff).mpr hmix
 
 /-! ## 5. All 9 Fixed Views, Machine-Independent `TauUndec`, Fixed `Formula` ASTs, & Kernel-Checked `InSigma 8` -/
 
@@ -2161,10 +2184,10 @@ def minskyStruct (M : MinskyMachine) : RelStruct TauUndec arityUndec (OmegaWord 
       match v with
       | .v1 =>
         let vm := viewMarkers .v1 (xs ⟨0, by simp [arityUndec]⟩) (xs ⟨0, by simp [arityUndec]⟩)
-        ViewSubRel vm.2.2 (xs ⟨2, by simp [arityUndec]⟩)
+        ViewSubRel vm.1 vm.2.2 (xs ⟨1, by simp [arityUndec]⟩) (xs ⟨2, by simp [arityUndec]⟩)
       | .v2 | .v3 | .v4 _ | .v5a _ | .v5b _ =>
         let vm := viewMarkers v (xs ⟨0, by simp [arityUndec]⟩) (xs ⟨1, by simp [arityUndec]⟩)
-        ViewSubRel vm.2.2 (xs ⟨3, by simp [arityUndec]⟩)
+        ViewSubRel vm.1 vm.2.2 (xs ⟨2, by simp [arityUndec]⟩) (xs ⟨3, by simp [arityUndec]⟩)
     | .rChoice v =>
       match v with
       | .v1 =>
@@ -2579,7 +2602,7 @@ theorem minskyStruct_rSub (M : MinskyMachine) (v : ViewIdx) {k : Nat} (hk : view
     (es : Fin 2 → Fin k) (env : Fin k → OmegaWord M) :
     (minskyStruct M).interp (.rSub v) (fun l => env (viewArgs v (arity_rSub v) es hk l)) ↔
       let vm := viewEnvMarkers v (viewEnvPrefix v hk env)
-      ViewSubRel vm.2.2 (env (es ⟨1, by decide⟩)) := by
+      ViewSubRel vm.1 vm.2.2 (env (es ⟨0, by decide⟩)) (env (es ⟨1, by decide⟩)) := by
   cases v <;> rfl
 
 theorem minskyStruct_rChoice (M : MinskyMachine) (v : ViewIdx) {k : Nat} (hk : viewHdr v ≤ k)
@@ -2747,12 +2770,16 @@ theorem fAlmostConst_eval_iff (M : MinskyMachine) (v : ViewIdx) (env : Fin (view
     · rw [minskyStruct_rAlt, hp3]; simp only [h10, ↓reduceIte]
       rw [snoc1_at_lt _ _ (viewHdr v) (by omega), snoc1_at_lt _ _ (viewHdr v) (by omega), snoc1_at_k,
           snoc1_at_lt _ _ (viewHdr v + 1) (by omega), snoc1_at_k]
-    · rw [minskyStruct_rSub, hp3]; simp only [h10, ↓reduceIte]; rw [snoc1_at_k]
+    · rw [minskyStruct_rSub, hp3]; simp only [h10, ↓reduceIte]
+      rw [snoc1_at_lt _ _ (viewHdr v) (by omega), snoc1_at_lt _ _ (viewHdr v) (by omega), snoc1_at_k,
+          snoc1_at_k]
   apply exists_congr; intro G2
   have hp4 : viewEnvPrefix v (k := viewHdr v + 4) (by omega) (snoc1 (snoc1 (snoc1 (snoc1 env U) V) G1) G2) = env := by
     rw [viewEnvPrefix_snoc1 (hk := by omega), hp3]
   apply and_congr
-  · rw [minskyStruct_rSub, hp4]; simp only [h10, ↓reduceIte]; rw [snoc1_at_k]
+  · rw [minskyStruct_rSub, hp4]; simp only [h10, ↓reduceIte]
+    rw [snoc1_at_lt _ _ (viewHdr v + 1) (by omega), snoc1_at_lt _ _ (viewHdr v + 1) (by omega),
+        snoc1_at_k, snoc1_at_k]
   rw [not_exists_and_not_iff]
   apply forall_congr'; intro Ca
   have hp5 : viewEnvPrefix v (k := viewHdr v + 5) (by omega)
@@ -5780,6 +5807,1310 @@ theorem prop28_pure_ramsey_iff (M : MinskyMachine) (hNe : M.qInit ≠ M.qAcc) :
     funext fun i => i.elim0
   rw [hElim] at hPad
   exact (prop28_minsky_iff_phiUndec M hNe).trans hPad.symm
+
+/-! ## 7. Explicit Unambiguous Lookahead Automata for Views `4_b` (9 States) and `5a_b/5b_b` (5 States) -/
+
+/-! ### 7.1 Explicit 9-State Unambiguous Lookahead Automaton for `isOffsetD2` & Views `4_1, 4_2` -/
+
+/-- Exact 9-state lookahead tracker for Views `4_1, 4_2, 5a_b, 5b_b` (Appendix B.2 item 4):
+    `preX` before `X[t] = 1`; `good0..good3, goodPast` when `≥ 3` right `.d2` siblings follow `X`;
+    `bad0..bad2` when `< 3` right `.d2` siblings follow `X`. -/
+inductive View4State where
+  | preX
+  | good0 | good1 | good2 | good3 | goodPast
+  | bad0  | bad1  | bad2
+  deriving DecidableEq
+
+def view4StateList : List View4State :=
+  [.preX, .good0, .good1, .good2, .good3, .goodPast, .bad0, .bad1, .bad2]
+
+theorem view4StateList_length : view4StateList.length = 9 := rfl
+
+theorem view4StateList_nodup : view4StateList.Nodup := by decide
+
+theorem view4StateList_complete (st : View4State) : st ∈ view4StateList := by
+  cases st <;> simp [view4StateList]
+
+def View4State.ofOff : Fin 4 → View4State
+  | ⟨0, _⟩ => .good0
+  | ⟨1, _⟩ => .good1
+  | ⟨2, _⟩ => .good2
+  | ⟨3, _⟩ => .good3
+
+/-- Nondeterministic 9-state lookahead transition relation `View4Step st (w t) (X t) st'`.
+    - On `.d1`: discharges lookahead (`good0/1/2` blocked; `good3/goodPast/bad0/1/2/preX → preX`).
+    - On `.d2` with `X = true`: guesses `good0` (`sel + 3 < d1Deg`) or `bad0` (`sel + 3 ≥ d1Deg`).
+    - On `.d2` with `X = false`: advances offset (`bad2` blocked!).
+    - On `.d3` / `.d4`: stays in current state. -/
+def View4Step {M : MinskyMachine} (st : View4State) (sym : WordSym M) (xBit : Bool) (st' : View4State) : Prop :=
+  match sym with
+  | .d1 =>
+    xBit = false ∧
+    (st = .preX ∨ st = .good3 ∨ st = .goodPast ∨ st = .bad0 ∨ st = .bad1 ∨ st = .bad2) ∧
+    st' = .preX
+  | .d2 _ =>
+    if xBit = true then
+      st = .preX ∧ (st' = .good0 ∨ st' = .bad0)
+    else
+      (st = .preX ∧ st' = .preX) ∨
+      (st = .good0 ∧ st' = .good1) ∨
+      (st = .good1 ∧ st' = .good2) ∨
+      (st = .good2 ∧ st' = .good3) ∨
+      (st = .good3 ∧ st' = .goodPast) ∨
+      (st = .goodPast ∧ st' = .goodPast) ∨
+      (st = .bad0 ∧ st' = .bad1) ∨
+      (st = .bad1 ∧ st' = .bad2)
+  | .d3 | .d4 => xBit = false ∧ st' = st
+  | .bit _ => False
+
+/-- A valid infinite run of the 9-state lookahead automaton on `(w, X)`. -/
+def View4Run {M : MinskyMachine} (w X : OmegaWord M) (ρ : Nat → View4State) : Prop :=
+  ρ 0 = .preX ∧ ∀ t, View4Step (ρ t) (w t) (toBoolWord X t) (ρ (t + 1))
+
+/-- Local state-readout of `(M_{4_b}, D_{4_b}, L_{4_b})` from the 9-state run `ρ`. -/
+def view4StateActive (b : Bool) (st : View4State) : Bool :=
+  if b then (st == .good1 || st == .good3) else (st == .good0 || st == .good2)
+
+/-- Helper locating any position `t` of an `RTree4` word inside either a `.d1` root `m k`
+    or a unique `.d2` child interval `[d2ChildPos k j, d2ChildEnd k j)`. -/
+theorem rtree4_pos_locate {M : MinskyMachine} {w : OmegaWord M} {m : Nat → Nat}
+    (hT : RTree4 w) (hm : SelStarts (fun s => isD1 (w s)) m) (t : Nat) :
+    (∃ k, t = m k) ∨
+    (∃ k j, j < d1Deg w m k ∧ d2ChildPos w m k j ≤ t ∧ t < d2ChildEnd w m k j) := by
+  have hm0 := rtree4_m0 hT hm
+  rcases selStarts_block_of_ge hm t (by omega) with ⟨k, hk1, hk2⟩
+  by_cases hEq : t = m k
+  · exact Or.inl ⟨k, hEq⟩
+  · right
+    have hd1 : w (m k) = .d1 := by
+      have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+      cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+    have hfirstD2 : isD2 (w (m k + 1)) = true := (hT.2.2.2.1 (m k)).1 hd1
+    have hdegPos : 0 < d1Deg w m k := by
+      rcases hT.2.2.2.2 with ⟨m', hm', hblk⟩
+      have hmEq := selStarts_unique hm hm'
+      have h4 := (hblk k).1
+      rw [← hmEq k, ← hmEq (k + 1)] at h4
+      dsimp only [d1Deg]; omega
+    have hpos0 : d2ChildPos w m k 0 = m k + 1 := by
+      have hsp0 := rtree4_d2Child_spec hT hm k 0 hdegPos
+      have hle : d2ChildPos w m k 0 ≤ m k + 1 := by
+        rcases exists_nthTrueLen_of_true (fun s => isD2 (w s)) (m (k + 1) - m k) (m k) (m k + 1)
+          (by omega) (by have := hsp0.1; omega) hfirstD2 with ⟨j0, hj0, hEq0⟩
+        by_cases hj : j0 = 0
+        · rw [← hEq0, hj]; exact Nat.le_refl _
+        · have := nthTrueLen_strictMono (fun s => isD2 (w s)) (m k) (m (k + 1) - m k) (Nat.pos_of_ne_zero hj) hj0
+          dsimp only [d2ChildPos, d2Pos]; omega
+      omega
+    -- Pick the largest `j < d1Deg w m k` with `d2ChildPos w m k j ≤ t`.
+    have hexJ : ∀ d, d ≤ d1Deg w m k → 0 < d →
+        d2ChildPos w m k 0 ≤ t →
+        ∃ j, j < d ∧ d2ChildPos w m k j ≤ t ∧
+          (∀ j', j < j' → j' < d → t < d2ChildPos w m k j') := by
+      intro d
+      induction d with
+      | zero => intro _ hpos; omega
+      | succ d' ih =>
+        intro hdLe _ h0
+        cases d' with
+        | zero => exact ⟨0, by omega, h0, fun j' h1 h2 => by omega⟩
+        | succ d'' =>
+          by_cases hlast : d2ChildPos w m k (d'' + 1) ≤ t
+          · exact ⟨d'' + 1, by omega, hlast, fun j' h1 h2 => by omega⟩
+          · rcases ih (by omega) (by omega) h0 with ⟨j, hjLt, hjLe, hjMax⟩
+            refine ⟨j, by omega, hjLe, fun j' h1 h2 => ?_⟩
+            by_cases he : j' = d'' + 1
+            · rw [he]; omega
+            · exact hjMax j' h1 (by omega)
+    rcases hexJ (d1Deg w m k) (Nat.le_refl _) hdegPos (by omega) with ⟨j, hjLt, hjLe, hjMax⟩
+    refine ⟨k, j, hjLt, hjLe, ?_⟩
+    dsimp only [d2ChildEnd, d2End]
+    by_cases hj1 : j + 1 < countTrue (fun t => isD2 (w t)) (m k) (m (k + 1))
+    · rw [ite_eq_left hj1]
+      exact hjMax (j + 1) (Nat.lt_succ_self j) hj1
+    · rw [ite_eq_right hj1]; exact hk2
+
+/-- Helper: canonical 9-state assignment for a valid `(w, X)` at each `(k, j)`. -/
+def view4CanonAt (deg sel j : Nat) : View4State :=
+  if j < sel then .preX
+  else if sel + 3 < deg then
+    match j - sel with
+    | 0 => .good0
+    | 1 => .good1
+    | 2 => .good2
+    | 3 => .good3
+    | _ => .goodPast
+  else
+    match j - sel with
+    | 0 => .bad0
+    | 1 => .bad1
+    | _ => .bad2
+
+/-- **Unambiguity & Exactness of the 9-State Lookahead Automaton (Appendix B.2, Item 4)**:
+    For every `(w, X)` satisfying `ROneD2 w X`, the 9-state automaton has a UNIQUE valid run `ρ`,
+    which exactly tracks `isOffsetD2 w X off` at every position `t` and yields all 3 markers
+    `(M_{4_b}, D_{4_b}, L_{4_b})` as a purely local state readout! -/
+theorem view4Aut_unique_and_exact {M : MinskyMachine} {w X : OmegaWord M}
+    (hOne : ROneD2 w X) :
+    ∃ ρ : Nat → View4State,
+      View4Run w X ρ ∧
+      (∀ ρ', View4Run w X ρ' → ρ' = ρ) ∧
+      (∀ (off : Fin 4) (t : Nat),
+        isOffsetD2 w X off t = true ↔ isD2 (w t) = true ∧ ρ (t + 1) = View4State.ofOff off) ∧
+      (∀ (b : Bool) (t : Nat),
+        let vm := viewMarkers (.v4 b) w X
+        vm.1 t = (isD2 (w t) && view4StateActive b (ρ (t + 1))) ∧
+        vm.2.1 t = (isD3 (w t) && view4StateActive b (ρ (t + 1))) ∧
+        vm.2.2 t = (isD4 (w t) && view4StateActive b (ρ (t + 1)))) := by
+  have hT := hOne.1
+  rcases hT.2.2.2.2 with ⟨m, hm, hblk⟩
+  have hm0 := rtree4_m0 hT hm
+  -- Helper: given any `View4Run w X ρ`, `ρ` is constant on `(d2ChildPos k j, d2ChildEnd k j]`.
+  have hConstChild : ∀ (ρ : Nat → View4State), View4Run w X ρ →
+      ∀ k j, j < d1Deg w m k →
+        ∀ t, d2ChildPos w m k j < t → t ≤ d2ChildEnd w m k j →
+          ρ t = ρ (d2ChildPos w m k j + 1) := by
+    intro ρ hRun k j hj t
+    induction t with
+    | zero => intro h1 _; omega
+    | succ t' ih =>
+      intro h1 h2
+      by_cases hEq : t' = d2ChildPos w m k j
+      · rw [hEq]
+      · have hsp := rtree4_d2Child_spec hT hm k j hj
+        have hno12 := hsp.2.2.2.2.1 t' (by omega) (by omega)
+        have htree := hT.1 t'
+        have hstep := hRun.2 t'
+        have hprev := ih (by omega) (by omega)
+        rw [← hprev]
+        cases hw : w t' with
+        | d1 => simp [hw, isD1] at hno12
+        | d2 _ => simp [hw, isD2] at hno12
+        | d3 => rw [hw] at hstep; exact hstep.2
+        | d4 => rw [hw] at hstep; exact hstep.2
+        | bit _ => simp [hw, isTreeSym] at htree
+  -- Helper: for any `j + 1 < d1Deg`, `d2ChildEnd w m k j = d2ChildPos w m k (j + 1)`.
+  have hEndNext : ∀ k j, j + 1 < d1Deg w m k → d2ChildEnd w m k j = d2ChildPos w m k (j + 1) := by
+    intro k j hj1; dsimp only [d2ChildEnd, d2End, d1Deg] at hj1 ⊢; rw [ite_eq_left hj1]; rfl
+  have hEndLast : ∀ k, 0 < d1Deg w m k → d2ChildEnd w m k (d1Deg w m k - 1) = m (k + 1) := by
+    intro k hpos; dsimp only [d2ChildEnd, d2End]
+    have hne : ¬ (d1Deg w m k - 1 + 1 < countTrue (fun t => isD2 (w t)) (m k) (m (k + 1))) := by
+      dsimp only [d1Deg] at hpos ⊢; omega
+    rw [ite_eq_right hne]
+  have hFirstPos : ∀ k, d2ChildPos w m k 0 = m k + 1 := by
+    intro k
+    have h4 := (hblk k).1
+    have hdegPos : 0 < d1Deg w m k := by dsimp only [d1Deg]; omega
+    have hsp0 := rtree4_d2Child_spec hT hm k 0 hdegPos
+    have hd1 : w (m k) = .d1 := by
+      have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+      cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+    have hfirstD2 : isD2 (w (m k + 1)) = true := (hT.2.2.2.1 (m k)).1 hd1
+    rcases exists_nthTrueLen_of_true (fun s => isD2 (w s)) (m (k + 1) - m k) (m k) (m k + 1)
+      (by omega) (by have := hsp0.1; omega) hfirstD2 with ⟨j0, hj0, hEq0⟩
+    have hle : d2ChildPos w m k 0 ≤ m k + 1 := by
+      by_cases hj : j0 = 0
+      · rw [← hEq0, hj]; exact Nat.le_refl _
+      · have := nthTrueLen_strictMono (fun s => isD2 (w s)) (m k) (m (k + 1) - m k) (Nat.pos_of_ne_zero hj) hj0
+        dsimp only [d2ChildPos, d2Pos]; omega
+    omega
+  -- Define the explicit canonical run `ρCanon`!
+  let ρCanon : Nat → View4State := fun t =>
+    match t with
+    | 0 => .preX
+    | s + 1 =>
+      if h : ∃ k j, j < d1Deg w m k ∧ d2ChildPos w m k j ≤ s ∧ s < d2ChildEnd w m k j then
+        let k := Classical.choose h
+        let j := Classical.choose (Classical.choose_spec h)
+        view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) j
+      else .preX
+  have hCanon_d1 : ∀ k, ρCanon (m k + 1) = .preX := by
+    intro k; dsimp only [ρCanon]
+    have hno : ¬ ∃ k' j', j' < d1Deg w m k' ∧ d2ChildPos w m k' j' ≤ m k ∧ m k < d2ChildEnd w m k' j' := by
+      rintro ⟨k', j', hj', h1, h2⟩
+      have hsp := rtree4_d2Child_spec hT hm k' j' hj'
+      rcases Nat.lt_trichotomy k' k with hlt | heq | hgt
+      · have := selStarts_mono hm (k' + 1) k (by omega); omega
+      · subst heq; omega
+      · have := selStarts_strictMono hm k k' hgt; omega
+    rw [dite_eq_right hno]
+  have hCanon_child : ∀ k j, j < d1Deg w m k →
+      ∀ s, d2ChildPos w m k j ≤ s → s < d2ChildEnd w m k j →
+        ρCanon (s + 1) = view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) j := by
+    intro k j hj s hs1 hs2
+    have hex : ∃ k' j', j' < d1Deg w m k' ∧ d2ChildPos w m k' j' ≤ s ∧ s < d2ChildEnd w m k' j' :=
+      ⟨k, j, hj, hs1, hs2⟩
+    dsimp only [ρCanon]; rw [dite_eq_left hex]
+    let k' := Classical.choose hex
+    let j' := Classical.choose (Classical.choose_spec hex)
+    have hsp' := Classical.choose_spec (Classical.choose_spec hex)
+    have h1 := rtree4_d2Child_spec hT hm k j hj
+    have h2 := rtree4_d2Child_spec hT hm k' j' hsp'.1
+    have hlat1 := h1.2.2.2.2.2.2.2 s hs1 hs2
+    have hlat2 := h2.2.2.2.2.2.2.2 s hsp'.2.1 hsp'.2.2
+    have hpEq : d2ChildPos w m k' j' = d2ChildPos w m k j := Option.some.inj (hlat2.symm.trans hlat1)
+    have ⟨hkEq, hjEq⟩ := rtree4_d2ChildPos_inj hT hm hsp'.1 hj hpEq
+    exact (show ∀ a b, a = k → b = j →
+      view4CanonAt (d1Deg w m a) (selOffsetOf w X m a) b =
+        view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) j by rintro _ _ rfl rfl; rfl) k' j' hkEq hjEq
+  -- 1. Prove `View4Run w X ρCanon`!
+  have hCanonRun : View4Run w X ρCanon := by
+    refine ⟨rfl, fun t => ?_⟩
+    rcases rtree4_pos_locate hT hm t with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+    · -- `t = m k` (`.d1`)
+      have hd1 : w (m k) = .d1 := by
+        have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+      have hnx : toBoolWord X (m k) = false := by
+        cases hx : toBoolWord X (m k)
+        · rfl
+        · have := hOne.2.2.1 (m k) hx; rw [hd1] at this; exact nomatch this
+      rw [hd1, hnx, hCanon_d1 k]
+      dsimp only [View4Step]
+      refine ⟨rfl, ?_, rfl⟩
+      cases k with
+      | zero => rw [hm0]; exact Or.inl rfl
+      | succ k' =>
+        have h4 := (hblk k').1
+        have hdegPos : 0 < d1Deg w m k' := by dsimp only [d1Deg]; omega
+        have hlast := hEndLast k' hdegPos
+        have hspLast := rtree4_d2Child_spec hT hm k' (d1Deg w m k' - 1) (by omega)
+        have hgt0 : 0 < m (k' + 1) := by have := hspLast.1; omega
+        have hpred : ρCanon (m (k' + 1)) = view4CanonAt (d1Deg w m k') (selOffsetOf w X m k') (d1Deg w m k' - 1) := by
+          have := hCanon_child k' (d1Deg w m k' - 1) (by omega) (m (k' + 1) - 1) (by omega) (by omega)
+          rwa [show m (k' + 1) - 1 + 1 = m (k' + 1) by omega] at this
+        rw [hpred]
+        have hselLt := (selOffsetOf_spec hOne hm k').1
+        dsimp only [view4CanonAt]
+        rw [ite_eq_right (by omega : ¬ (d1Deg w m k' - 1 < selOffsetOf w X m k'))]
+        by_cases hgood : selOffsetOf w X m k' + 3 < d1Deg w m k'
+        · rw [ite_eq_left hgood]
+          have hge3 : 3 ≤ d1Deg w m k' - 1 - selOffsetOf w X m k' := by omega
+          rcases (show d1Deg w m k' - 1 - selOffsetOf w X m k' = 3 ∨
+              4 ≤ d1Deg w m k' - 1 - selOffsetOf w X m k' by omega) with h3 | h4'
+          · rw [h3]; exact Or.inr (Or.inl rfl)
+          · match hm4 : d1Deg w m k' - 1 - selOffsetOf w X m k' with
+            | 0 | 1 | 2 | 3 => omega
+            | _ + 4 => exact Or.inr (Or.inr (Or.inl rfl))
+        · rw [ite_eq_right hgood]
+          match d1Deg w m k' - 1 - selOffsetOf w X m k' with
+          | 0 => exact Or.inr (Or.inr (Or.inr (Or.inl rfl)))
+          | 1 => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+          | _ + 2 => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr rfl))))
+    · -- `t ∈ [d2ChildPos k j, d2ChildEnd k j)`
+      have hsp := rtree4_d2Child_spec hT hm k j hj
+      have hsel := selOffsetOf_spec hOne hm k
+      by_cases hAt : t = d2ChildPos w m k j
+      · subst hAt
+        have hD2 := hsp.2.2.2.1
+        have hprev : ρCanon (d2ChildPos w m k j) =
+            if j = 0 then .preX else view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) (j - 1) := by
+          cases j with
+          | zero => rw [hFirstPos k, hCanon_d1 k]; rfl
+          | succ j' =>
+            have hprevEnd := hEndNext k j' hj
+            have hspPrev := rtree4_d2Child_spec hT hm k j' (by omega)
+            have hgt0 : 0 < d2ChildPos w m k (j' + 1) := by omega
+            have := hCanon_child k j' (by omega) (d2ChildPos w m k (j' + 1) - 1) (by omega) (by omega)
+            rwa [show d2ChildPos w m k (j' + 1) - 1 + 1 = d2ChildPos w m k (j' + 1) by omega] at this
+        rw [hCanon_child k j hj (d2ChildPos w m k j) (Nat.le_refl _) hsp.2.1, hprev]
+        cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2] at hD2
+        dsimp only [View4Step]
+        by_cases hSelEq : j = selOffsetOf w X m k
+        · subst hSelEq
+          rw [hsel.2.1]; simp only [↓reduceIte]
+          constructor
+          · cases h0 : selOffsetOf w X m k with
+            | zero => rfl
+            | succ s' =>
+              simp only [Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, view4CanonAt]
+              rw [ite_eq_left (by omega)]
+          · dsimp only [view4CanonAt]
+            rw [ite_eq_right (Nat.lt_irrefl _)]
+            by_cases hgood : selOffsetOf w X m k + 3 < d1Deg w m k
+            · rw [ite_eq_left hgood, Nat.sub_self]; exact Or.inl rfl
+            · rw [ite_eq_right hgood, Nat.sub_self]; exact Or.inr rfl
+        · have hXfalse : toBoolWord X (d2ChildPos w m k j) = false := by
+            cases hx : toBoolWord X (d2ChildPos w m k j)
+            · rfl
+            · have hposEq := hsel.2.2.1 (d2ChildPos w m k j) (by omega) (by omega) hx
+              exact absurd (rtree4_d2ChildPos_inj hT hm hj hsel.1 hposEq).2 hSelEq
+          rw [hXfalse]; simp only [Bool.false_eq_true, ↓reduceIte]
+          by_cases hltSel : j < selOffsetOf w X m k
+          · have hcur : view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) j = .preX := by
+              dsimp only [view4CanonAt]; rw [ite_eq_left hltSel]
+            rw [hcur]
+            cases j with
+            | zero => exact Or.inl ⟨rfl, rfl⟩
+            | succ j' =>
+              have hprevPre : (if j' + 1 = 0 then View4State.preX else view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) (j' + 1 - 1)) = .preX := by
+                simp only [Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel, view4CanonAt]
+                rw [ite_eq_left (by omega)]
+              rw [hprevPre]; exact Or.inl ⟨rfl, rfl⟩
+          · have hgtSel : selOffsetOf w X m k < j := by omega
+            have hjNe0 : j ≠ 0 := by omega
+            rw [ite_eq_right hjNe0]
+            dsimp only [view4CanonAt]
+            rw [ite_eq_right (by omega : ¬ (j < selOffsetOf w X m k)),
+                ite_eq_right (by omega : ¬ (j - 1 < selOffsetOf w X m k))]
+            by_cases hgood : selOffsetOf w X m k + 3 < d1Deg w m k
+            · rw [ite_eq_left hgood, ite_eq_left hgood]
+              have hd : j - selOffsetOf w X m k = (j - 1 - selOffsetOf w X m k) + 1 := by omega
+              rw [hd]
+              match j - 1 - selOffsetOf w X m k with
+              | 0 => exact Or.inr (Or.inl ⟨rfl, rfl⟩)
+              | 1 => exact Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))
+              | 2 => exact Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩)))
+              | 3 => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))))
+              | _ + 4 => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩)))))
+            · rw [ite_eq_right hgood, ite_eq_right hgood]
+              have hle2 : j - selOffsetOf w X m k ≤ 2 := by omega
+              have hd : j - selOffsetOf w X m k = (j - 1 - selOffsetOf w X m k) + 1 := by omega
+              rw [hd]
+              match hm2 : j - 1 - selOffsetOf w X m k with
+              | 0 => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))))))
+              | 1 => exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, rfl⟩))))))
+              | _ + 2 => omega
+      · -- `d2ChildPos k j < t < d2ChildEnd k j` (`.d3` or `.d4`)
+        have hno12 := hsp.2.2.2.2.1 t (by omega) hs2
+        have htree := hT.1 t
+        have hnx : toBoolWord X t = false := by
+          cases hx : toBoolWord X t
+          · rfl
+          · have := hOne.2.2.1 t hx; rw [hno12.2] at this; exact nomatch this
+        have hprev := hCanon_child k j hj (t - 1) (by omega) (by omega)
+        rw [show t - 1 + 1 = t by omega] at hprev
+        rw [hCanon_child k j hj t hs1 hs2, hprev, hnx]
+        cases hw : w t with
+        | d1 => simp [hw, isD1] at hno12
+        | d2 _ => simp [hw, isD2] at hno12
+        | d3 => exact ⟨rfl, rfl⟩
+        | d4 => exact ⟨rfl, rfl⟩
+        | bit _ => simp [hw, isTreeSym] at htree
+  -- 2. Prove UNIQUENESS: ANY `View4Run w X ρ'` must equal `ρCanon`!
+  have hUniq : ∀ ρ', View4Run w X ρ' → ρ' = ρCanon := by
+    intro ρ' hRun'
+    -- First show `ρ' (m k + 1) = .preX` for all `k` (immediate from `.d1` transition).
+    have hD1' : ∀ k, ρ' (m k + 1) = .preX := fun k => by
+      have hd1 : w (m k) = .d1 := by
+        have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+      have hstep := hRun'.2 (m k); rw [hd1] at hstep; exact hstep.2.2
+    -- Prove inside each depth-1 block `k`, `ρ' (d2ChildPos k j + 1) = view4CanonAt ... j` for all `j < d1Deg`!
+    have hBlock' : ∀ k j, j < d1Deg w m k →
+        ρ' (d2ChildPos w m k j + 1) = view4CanonAt (d1Deg w m k) (selOffsetOf w X m k) j := by
+      intro k
+      have hsel := selOffsetOf_spec hOne hm k
+      -- Step A: `j < sel` stays `.preX` by induction on `j`.
+      have hPre' : ∀ j, j < selOffsetOf w X m k → ρ' (d2ChildPos w m k j + 1) = .preX := by
+        intro j
+        induction j with
+        | zero =>
+          intro hlt
+          have hstep := hRun'.2 (d2ChildPos w m k 0)
+          have hsp0 := rtree4_d2Child_spec hT hm k 0 (by omega)
+          have hX0 : toBoolWord X (d2ChildPos w m k 0) = false := by
+            cases hx : toBoolWord X (d2ChildPos w m k 0); rfl
+            have := hsel.2.2.1 _ (by omega) (by omega) hx
+            have := (rtree4_d2ChildPos_inj hT hm (by omega) hsel.1 this).2; omega
+          have h0 : ρ' (d2ChildPos w m k 0) = .preX := by rw [hFirstPos k]; exact hD1' k
+          rw [h0, hX0] at hstep
+          cases hw : w (d2ChildPos w m k 0) <;> simp [hw, isD2] at hsp0
+          rw [hw] at hstep; simp [View4Step] at hstep; exact hstep
+        | succ j' ih =>
+          intro hlt
+          have hprev := ih (by omega)
+          have hsp := rtree4_d2Child_spec hT hm k (j' + 1) (by omega)
+          have hX : toBoolWord X (d2ChildPos w m k (j' + 1)) = false := by
+            cases hx : toBoolWord X (d2ChildPos w m k (j' + 1)); rfl
+            have := hsel.2.2.1 _ (by omega) (by omega) hx
+            have := (rtree4_d2ChildPos_inj hT hm (by omega) hsel.1 this).2; omega
+          have hEqPrev : ρ' (d2ChildPos w m k (j' + 1)) = .preX := by
+            rw [← hEndNext k j' (by omega), hConstChild ρ' hRun' k j' (by omega) _ (by have := (rtree4_d2Child_spec hT hm k j' (by omega)).2.1; omega) (Nat.le_refl _), hprev]
+          have hstep := hRun'.2 (d2ChildPos w m k (j' + 1))
+          rw [hEqPrev, hX] at hstep
+          cases hw : w (d2ChildPos w m k (j' + 1)) <;> simp [hw, isD2] at hsp
+          rw [hw] at hstep; simp [View4Step] at hstep; exact hstep
+      -- Helper stepping one `.d2` child with `X = false` after `sel`.
+      have hStepAfter : ∀ j, selOffsetOf w X m k < j → j < d1Deg w m k →
+          let prev := ρ' (d2ChildPos w m k (j - 1) + 1)
+          let cur := ρ' (d2ChildPos w m k j + 1)
+          (prev = .good0 ∧ cur = .good1) ∨ (prev = .good1 ∧ cur = .good2) ∨
+          (prev = .good2 ∧ cur = .good3) ∨ (prev = .good3 ∧ cur = .goodPast) ∨
+          (prev = .goodPast ∧ cur = .goodPast) ∨
+          (prev = .bad0 ∧ cur = .bad1) ∨ (prev = .bad1 ∧ cur = .bad2) ∨
+          (prev = .preX ∧ cur = .preX) := by
+        intro j hgt hj
+        have hsp := rtree4_d2Child_spec hT hm k j hj
+        have hX : toBoolWord X (d2ChildPos w m k j) = false := by
+          cases hx : toBoolWord X (d2ChildPos w m k j); rfl
+          have := hsel.2.2.1 _ (by omega) (by omega) hx
+          have := (rtree4_d2ChildPos_inj hT hm hj hsel.1 this).2; omega
+        have hprevEq : ρ' (d2ChildPos w m k j) = ρ' (d2ChildPos w m k (j - 1) + 1) := by
+          have hj1 : (j - 1) + 1 = j := by omega
+          have hEnd := hEndNext k (j - 1) (by omega)
+          rw [hj1] at hEnd
+          rw [← hEnd]
+          exact hConstChild ρ' hRun' k (j - 1) (by omega) _ (by have := (rtree4_d2Child_spec hT hm k (j - 1) (by omega)).2.1; omega) (Nat.le_refl _)
+        have hstep := hRun'.2 (d2ChildPos w m k j)
+        rw [hprevEq, hX] at hstep
+        cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2] at hsp
+        rw [hw] at hstep
+        dsimp only [View4Step] at hstep; simp only [Bool.false_eq_true, ↓reduceIte] at hstep
+        rcases hstep with h | h | h | h | h | h | h | h
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr h))))))
+        · exact Or.inl h
+        · exact Or.inr (Or.inl h)
+        · exact Or.inr (Or.inr (Or.inl h))
+        · exact Or.inr (Or.inr (Or.inr (Or.inl h)))
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h)))))
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))))
+      -- Step B: At `j = sel`, `ρ' (d2ChildPos sel + 1)` is `.good0` or `.bad0`.
+      have hAtSel : ρ' (d2ChildPos w m k (selOffsetOf w X m k) + 1) = .good0 ∨
+          ρ' (d2ChildPos w m k (selOffsetOf w X m k) + 1) = .bad0 := by
+        have hsp := rtree4_d2Child_spec hT hm k (selOffsetOf w X m k) hsel.1
+        have hstep := hRun'.2 (d2ChildPos w m k (selOffsetOf w X m k))
+        rw [hsel.2.1] at hstep
+        cases hw : w (d2ChildPos w m k (selOffsetOf w X m k)) <;> simp [hw, isD2] at hsp
+        rw [hw] at hstep; dsimp only [View4Step] at hstep; simp only [↓reduceIte] at hstep
+        exact hstep.2
+      -- Step C: Propagation of `.good0` vs `.bad0` across `sel + d`!
+      have hPropGood : ρ' (d2ChildPos w m k (selOffsetOf w X m k) + 1) = .good0 →
+          ∀ d, selOffsetOf w X m k + d < d1Deg w m k →
+            ρ' (d2ChildPos w m k (selOffsetOf w X m k + d) + 1) =
+              match d with | 0 => .good0 | 1 => .good1 | 2 => .good2 | 3 => .good3 | _ => .goodPast := by
+        intro h0 d
+        induction d with
+        | zero => intro _; simpa using h0
+        | succ d' ih =>
+          intro hlt
+          have hp := ih (by omega)
+          have hst := hStepAfter (selOffsetOf w X m k + (d' + 1)) (by omega) hlt
+          rw [show selOffsetOf w X m k + (d' + 1) - 1 = selOffsetOf w X m k + d' by omega, hp] at hst
+          cases d' with
+          | zero => rcases hst with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+          | succ d1 =>
+            cases d1 with
+            | zero => rcases hst with ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+            | succ d2 =>
+              cases d2 with
+              | zero => rcases hst with ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+              | succ d3 =>
+                cases d3 with
+                | zero => rcases hst with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+                | succ _ => rcases hst with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+      have hPropBad : ρ' (d2ChildPos w m k (selOffsetOf w X m k) + 1) = .bad0 →
+          ∀ d, selOffsetOf w X m k + d < d1Deg w m k →
+            d ≤ 2 ∧ ρ' (d2ChildPos w m k (selOffsetOf w X m k + d) + 1) =
+              match d with | 0 => .bad0 | 1 => .bad1 | _ => .bad2 := by
+        intro h0 d
+        induction d with
+        | zero => intro _; exact ⟨by omega, by simpa using h0⟩
+        | succ d' ih =>
+          intro hlt
+          rcases ih (by omega) with ⟨hle, hp⟩
+          have hst := hStepAfter (selOffsetOf w X m k + (d' + 1)) (by omega) hlt
+          rw [show selOffsetOf w X m k + (d' + 1) - 1 = selOffsetOf w X m k + d' by omega, hp] at hst
+          cases d' with
+          | zero =>
+            refine ⟨by omega, ?_⟩
+            rcases hst with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+          | succ d1 =>
+            cases d1 with
+            | zero =>
+              refine ⟨by omega, ?_⟩
+              rcases hst with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+            | succ d2 =>
+              -- `bad2` has NO `.d2` transition! Contradiction!
+              rcases hst with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> cases h
+      -- Step D: Pin exact choice at `sel`!
+      have hExactSel : ρ' (d2ChildPos w m k (selOffsetOf w X m k) + 1) =
+          if selOffsetOf w X m k + 3 < d1Deg w m k then .good0 else .bad0 := by
+        by_cases hgood : selOffsetOf w X m k + 3 < d1Deg w m k
+        · rw [ite_eq_left hgood]
+          rcases hAtSel with hg | hb
+          · exact hg
+          · exact absurd (hPropBad hb 3 hgood).1 (by omega)
+        · rw [ite_eq_right hgood]
+          rcases hAtSel with hg | hb
+          · -- If `.good0`, then at `m (k + 1)` state is `good0/1/2`, blocked on `.d1`!
+            have h4 := (hblk k).1
+            have hdegPos : 0 < d1Deg w m k := by dsimp only [d1Deg]; omega
+            have hlast := hEndLast k hdegPos
+            have hspLast := rtree4_d2Child_spec hT hm k (d1Deg w m k - 1) (by omega)
+            have hstEnd : ρ' (m (k + 1)) = ρ' (d2ChildPos w m k (d1Deg w m k - 1) + 1) := by
+              rw [← hlast]; exact hConstChild ρ' hRun' k (d1Deg w m k - 1) (by omega) _ (by omega) (Nat.le_refl _)
+            have hdLast := hPropGood hg (d1Deg w m k - 1 - selOffsetOf w X m k) (by omega)
+            rw [show selOffsetOf w X m k + (d1Deg w m k - 1 - selOffsetOf w X m k) = d1Deg w m k - 1 by omega] at hdLast
+            have hd1Next : w (m (k + 1)) = .d1 := by
+              have h := (hm.2 (m (k + 1))).mpr ⟨k + 1, rfl⟩
+              cases hw : w (m (k + 1)) <;> simp [hw, isD1] at h ⊢
+            have hstepEnd := hRun'.2 (m (k + 1))
+            rw [hd1Next, hstEnd, hdLast] at hstepEnd
+            have hlt3 : d1Deg w m k - 1 - selOffsetOf w X m k < 3 := by omega
+            match hdl : d1Deg w m k - 1 - selOffsetOf w X m k with
+            | 0 | 1 | 2 =>
+              rw [hdl] at hstepEnd
+              rcases hstepEnd.2.1 with h | h | h | h | h | h <;> cases h
+            | _ + 3 => omega
+          · exact hb
+      -- Combine Steps A–D for arbitrary `j < d1Deg w m k`!
+      intro j hj
+      dsimp only [view4CanonAt]
+      by_cases hlt : j < selOffsetOf w X m k
+      · rw [ite_eq_left hlt]; exact hPre' j hlt
+      · rw [ite_eq_right hlt]
+        by_cases hgood : selOffsetOf w X m k + 3 < d1Deg w m k
+        · rw [ite_eq_left hgood]
+          rw [ite_eq_left hgood] at hExactSel
+          have h := hPropGood hExactSel (j - selOffsetOf w X m k) (by omega)
+          rwa [show selOffsetOf w X m k + (j - selOffsetOf w X m k) = j by omega] at h
+        · rw [ite_eq_right hgood]
+          rw [ite_eq_right hgood] at hExactSel
+          have h := (hPropBad hExactSel (j - selOffsetOf w X m k) (by omega)).2
+          rwa [show selOffsetOf w X m k + (j - selOffsetOf w X m k) = j by omega] at h
+    -- Finish `ρ' = ρCanon` by matching every `t`!
+    funext t
+    cases t with
+    | zero => exact hRun'.1
+    | succ s =>
+      rcases rtree4_pos_locate hT hm s with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+      · rw [hD1' k, hCanon_d1 k]
+      · rw [hCanon_child k j hj s hs1 hs2]
+        have hconst := hConstChild ρ' hRun' k j hj (s + 1) (by omega) (by omega)
+        rw [hconst, hBlock' k j hj]
+  -- 3. Prove `isOffsetD2` exact equivalence and local `(M_{4_b}, D_{4_b}, L_{4_b})` readout!
+  have hOffExact : ∀ (off : Fin 4) (t : Nat),
+      isOffsetD2 w X off t = true ↔ isD2 (w t) = true ∧ ρCanon (t + 1) = View4State.ofOff off := by
+    intro off t
+    rw [isOffsetD2_iff hOne hm off t]
+    constructor
+    · rintro ⟨k, hgood, rfl⟩
+      have hj : selOffsetOf w X m k + off.val < d1Deg w m k := by have := off.isLt; omega
+      have hsp := rtree4_d2Child_spec hT hm k _ hj
+      refine ⟨hsp.2.2.2.1, ?_⟩
+      rw [hCanon_child k _ hj _ (Nat.le_refl _) hsp.2.1]
+      dsimp only [view4CanonAt]
+      rw [ite_eq_right (by omega : ¬ (selOffsetOf w X m k + off.val < selOffsetOf w X m k)),
+          ite_eq_left hgood, show selOffsetOf w X m k + off.val - selOffsetOf w X m k = off.val by omega]
+      rcases off with ⟨v, hv⟩
+      match v with | 0 | 1 | 2 | 3 => rfl
+    · rintro ⟨hD2, hst⟩
+      rcases rtree4_d2_locate hT hm t hD2 with ⟨k, j, hj, rfl⟩
+      have hsp := rtree4_d2Child_spec hT hm k j hj
+      rw [hCanon_child k j hj _ (Nat.le_refl _) hsp.2.1] at hst
+      dsimp only [view4CanonAt] at hst
+      by_cases hlt : j < selOffsetOf w X m k
+      · rw [ite_eq_left hlt] at hst; rcases off with ⟨v, hv⟩; match v with | 0 | 1 | 2 | 3 => cases hst
+      · rw [ite_eq_right hlt] at hst
+        by_cases hgood : selOffsetOf w X m k + 3 < d1Deg w m k
+        · rw [ite_eq_left hgood] at hst
+          refine ⟨k, hgood, ?_⟩
+          congr 1
+          rcases off with ⟨v, hv⟩
+          match v with
+          | 0 => match hm0' : j - selOffsetOf w X m k with | 0 => dsimp only; omega | 1 | 2 | 3 | _ + 4 => rw [hm0'] at hst; cases hst
+          | 1 => match hm1' : j - selOffsetOf w X m k with | 1 => dsimp only; omega | 0 | 2 | 3 | _ + 4 => rw [hm1'] at hst; cases hst
+          | 2 => match hm2' : j - selOffsetOf w X m k with | 2 => dsimp only; omega | 0 | 1 | 3 | _ + 4 => rw [hm2'] at hst; cases hst
+          | 3 => match hm3' : j - selOffsetOf w X m k with | 3 => dsimp only; omega | 0 | 1 | 2 | _ + 4 => rw [hm3'] at hst; cases hst
+        · rw [ite_eq_right hgood] at hst
+          rcases off with ⟨v, hv⟩
+          match hmd : j - selOffsetOf w X m k with
+          | 0 | 1 | _ + 2 =>
+            rw [hmd] at hst; match v with | 0 | 1 | 2 | 3 => cases hst
+  -- Helper: `inMarkedD2 (isOffsetD2 w X off) w t = true ↔ ρCanon (t + 1) = View4State.ofOff off`
+  have hInOff : ∀ (off : Fin 4) (t : Nat),
+      inMarkedD2 (isOffsetD2 w X off) w t = (ρCanon (t + 1) == View4State.ofOff off) := by
+    intro off t
+    apply Bool.eq_iff_iff.mpr
+    simp only [beq_iff_eq]
+    rcases rtree4_pos_locate hT hm t with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+    · have hlat : latestTrue (fun s => isD1 (w s) || isD2 (w s)) (m k) = some (m k) := by
+        rw [latestTrue_eq_some_iff]
+        have hd1 : isD1 (w (m k)) = true := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        exact ⟨Nat.le_refl _, by simp [hd1], fun q h1 h2 => by omega⟩
+      dsimp only [inMarkedD2]; rw [hlat, hCanon_d1 k]
+      constructor
+      · intro h
+        rcases (hOffExact off (m k)).mp h with ⟨hD2, _⟩
+        have hd1 : isD1 (w (m k)) = true := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        cases hw : w (m k) <;> simp [hw, isD1, isD2] at hd1 hD2
+      · intro h; rcases off with ⟨v, hv⟩; match v with | 0 | 1 | 2 | 3 => cases h
+    · have hsp := rtree4_d2Child_spec hT hm k j hj
+      dsimp only [inMarkedD2]; rw [hsp.2.2.2.2.2.2.2 t hs1 hs2]
+      rw [hOffExact off (d2ChildPos w m k j)]
+      rw [hCanon_child k j hj t hs1 hs2, hCanon_child k j hj (d2ChildPos w m k j) (Nat.le_refl _) hsp.2.1]
+      exact ⟨fun h => h.2, fun h => ⟨hsp.2.2.2.1, h⟩⟩
+  refine ⟨ρCanon, hCanonRun, hUniq, hOffExact, fun b t => ?_⟩
+  let offA : Fin 4 := if b then ⟨1, by decide⟩ else ⟨0, by decide⟩
+  let offB : Fin 4 := if b then ⟨3, by decide⟩ else ⟨2, by decide⟩
+  have hM4 : (isOffsetD2 w X offA t || isOffsetD2 w X offB t) =
+      (isD2 (w t) && view4StateActive b (ρCanon (t + 1))) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [Bool.or_eq_true, Bool.and_eq_true, hOffExact, view4StateActive]
+    cases b <;> simp only [offA, offB, View4State.ofOff, ↓reduceIte, Bool.false_eq_true, Bool.or_eq_true, beq_iff_eq]
+    · constructor
+      · rintro (⟨h1, h2⟩ | ⟨h1, h2⟩)
+        · exact ⟨h1, Or.inl h2⟩
+        · exact ⟨h1, Or.inr h2⟩
+      · rintro ⟨h1, h2 | h2⟩
+        · exact Or.inl ⟨h1, h2⟩
+        · exact Or.inr ⟨h1, h2⟩
+    · constructor
+      · rintro (⟨h1, h2⟩ | ⟨h1, h2⟩)
+        · exact ⟨h1, Or.inl h2⟩
+        · exact ⟨h1, Or.inr h2⟩
+      · rintro ⟨h1, h2 | h2⟩
+        · exact Or.inl ⟨h1, h2⟩
+        · exact Or.inr ⟨h1, h2⟩
+  have hIn4 : inMarkedD2 (fun s => isOffsetD2 w X offA s || isOffsetD2 w X offB s) w t =
+      view4StateActive b (ρCanon (t + 1)) := by
+    have hsplit : ∀ s, inMarkedD2 (fun u => isOffsetD2 w X offA u || isOffsetD2 w X offB u) w s =
+        (inMarkedD2 (isOffsetD2 w X offA) w s || inMarkedD2 (isOffsetD2 w X offB) w s) := fun s => by
+      dsimp only [inMarkedD2]; cases latestTrue (fun u => isD1 (w u) || isD2 (w u)) s <;> rfl
+    rw [hsplit t, hInOff offA t, hInOff offB t]
+    cases b <;> rfl
+  simp only [viewMarkers, offA, offB] at hM4 hIn4 ⊢
+  exact ⟨hM4, by rw [hIn4], by rw [hIn4]⟩
+
+/-! ### 7.2 Explicit 5-State Unambiguous Lookahead Automaton for `d2HasGe2D3` & Views `5a_b, 5b_b` -/
+
+/-- Exact 5-state lookahead tracker for Views `5a_b, 5b_b` (Appendix B.2 item 5):
+    - 3 states for `deg ≥ 2`: `ge2Root` (at `.d2`), `ge2First` (1st `.d3` child — omitted), `ge2Rest` (`≥ 2`-nd `.d3` — kept);
+    - 2 states for `deg = 1`: `eq1Root` (at `.d2` — omitted), `eq1First` (unique `.d3` child — omitted; also reset state at `.d1`). -/
+inductive View5State where
+  | ge2Root | ge2First | ge2Rest
+  | eq1Root | eq1First
+  deriving DecidableEq
+
+def view5StateList : List View5State :=
+  [.ge2Root, .ge2First, .ge2Rest, .eq1Root, .eq1First]
+
+theorem view5StateList_length : view5StateList.length = 5 := rfl
+
+theorem view5StateList_nodup : view5StateList.Nodup := by decide
+
+theorem view5StateList_complete (st : View5State) : st ∈ view5StateList := by
+  cases st <;> simp [view5StateList]
+
+/-- Nondeterministic 5-state lookahead transition relation `View5Step st (w t) st'`. -/
+def View5Step {M : MinskyMachine} (st : View5State) (sym : WordSym M) (st' : View5State) : Prop :=
+  match sym with
+  | .d1 => (st = .ge2Rest ∨ st = .eq1First) ∧ st' = .eq1First
+  | .d2 _ => (st = .ge2Rest ∨ st = .eq1First) ∧ (st' = .ge2Root ∨ st' = .eq1Root)
+  | .d3 =>
+    (st = .ge2Root ∧ st' = .ge2First) ∨
+    (st = .ge2First ∧ st' = .ge2Rest) ∨
+    (st = .ge2Rest ∧ st' = .ge2Rest) ∨
+    (st = .eq1Root ∧ st' = .eq1First)
+  | .d4 =>
+    (st = .ge2First ∧ st' = .ge2First) ∨
+    (st = .ge2Rest ∧ st' = .ge2Rest) ∨
+    (st = .eq1First ∧ st' = .eq1First)
+  | .bit _ => False
+
+def View5Run {M : MinskyMachine} (w : OmegaWord M) (σ : Nat → View5State) : Prop :=
+  σ 0 = .eq1First ∧ ∀ t, View5Step (σ t) (w t) (σ (t + 1))
+
+theorem d2HasGe2D3_iff {M : MinskyMachine} {w : OmegaWord M} {m : Nat → Nat}
+    (hT : RTree4 w) (hm : SelStarts (fun s => isD1 (w s)) m) (t : Nat) :
+    d2HasGe2D3 w t = true ↔
+      ∃ k j, j < d1Deg w m k ∧ t = d2ChildPos w m k j ∧ 2 ≤ d2Deg w m k j := by
+  dsimp only [d2HasGe2D3]; rw [decide_eq_true_eq]
+  constructor
+  · rintro ⟨_, m', hm', k, j, hj, ht, h2⟩
+    have hmEq : m' = m := funext fun r => (selStarts_unique hm hm' r).symm
+    subst hmEq; exact ⟨k, j, hj, ht, h2⟩
+  · rintro ⟨k, j, hj, ht, h2⟩
+    exact ⟨hT, m, hm, k, j, hj, ht, h2⟩
+
+/-- **Unambiguity & Exactness of the 5-State Lookahead Automaton (Appendix B.2, Item 5)**:
+    For every `w` satisfying `RTree4 w`, the 5-state automaton has a UNIQUE valid run `σ`,
+    which exactly decides `d2HasGe2D3 w` at every `.d2` node and omits the first `.d3` subtree
+    on `deg ≥ 2` nodes; combined with the 9-state run `ρ` of `view4Aut_unique_and_exact`,
+    it yields all 3 markers of `Views 5a_b` and `5b_b` as a purely local product-state readout! -/
+theorem view5Aut_unique_and_exact {M : MinskyMachine} {w : OmegaWord M} (hT : RTree4 w) :
+    ∃ σ : Nat → View5State,
+      View5Run w σ ∧
+      (∀ σ', View5Run w σ' → σ' = σ) ∧
+      (∀ t, d2HasGe2D3 w t = true ↔ isD2 (w t) = true ∧ σ (t + 1) = .ge2Root) ∧
+      (∀ (X : OmegaWord M), ROneD2 w X →
+        ∀ (ρ : Nat → View4State), View4Run w X ρ →
+        ∀ (b : Bool) (t : Nat),
+          let stA := View4State.ofOff (if b then ⟨1, by decide⟩ else ⟨0, by decide⟩)
+          let stB := View4State.ofOff (if b then ⟨3, by decide⟩ else ⟨2, by decide⟩)
+          let vmA := viewMarkers (.v5a b) w X
+          let vmB := viewMarkers (.v5b b) w X
+          vmA.1 t = (isD2 (w t) && ((ρ (t + 1) == stA) || (ρ (t + 1) == stB && σ (t + 1) == .ge2Root))) ∧
+          vmA.2.1 t = (isD3 (w t) && ((ρ (t + 1) == stA) || (ρ (t + 1) == stB && σ (t + 1) == .ge2Rest))) ∧
+          vmA.2.2 t = (isD4 (w t) && ((ρ (t + 1) == stA) || (ρ (t + 1) == stB && σ (t + 1) == .ge2Rest))) ∧
+          vmB.1 t = (isD2 (w t) && ((ρ (t + 1) == stB) || (ρ (t + 1) == stA && σ (t + 1) == .ge2Root))) ∧
+          vmB.2.1 t = (isD3 (w t) && ((ρ (t + 1) == stB) || (ρ (t + 1) == stA && σ (t + 1) == .ge2Rest))) ∧
+          vmB.2.2 t = (isD4 (w t) && ((ρ (t + 1) == stB) || (ρ (t + 1) == stA && σ (t + 1) == .ge2Rest)))) := by
+  rcases hT.2.2.2.2 with ⟨m, hm, hblk⟩
+  have hm0 := rtree4_m0 hT hm
+  -- Helper: inside `[p, e) = [d2ChildPos k j, d2ChildEnd k j)`, classify every position `s`
+  -- by whether `countTrue isD3 p (s + 1)` is `0` (`s = p`), `1` (first `.d3` subtree), or `≥ 2` (`ge2Rest`)!
+  let σCanon : Nat → View5State := fun t =>
+    match t with
+    | 0 => .eq1First
+    | s + 1 =>
+      if h : ∃ k j, j < d1Deg w m k ∧ d2ChildPos w m k j ≤ s ∧ s < d2ChildEnd w m k j then
+        let k := Classical.choose h
+        let j := Classical.choose (Classical.choose_spec h)
+        let p := d2ChildPos w m k j
+        let c := countTrue (fun u => isD3 (w u)) p (s + 1)
+        if 2 ≤ d2Deg w m k j then
+          if c = 0 then .ge2Root else if c = 1 then .ge2First else .ge2Rest
+        else
+          if c = 0 then .eq1Root else .eq1First
+      else .eq1First
+  have hCanon_d1 : ∀ k, σCanon (m k + 1) = .eq1First := by
+    intro k; dsimp only [σCanon]
+    have hno : ¬ ∃ k' j', j' < d1Deg w m k' ∧ d2ChildPos w m k' j' ≤ m k ∧ m k < d2ChildEnd w m k' j' := by
+      rintro ⟨k', j', hj', h1, h2⟩
+      have hsp := rtree4_d2Child_spec hT hm k' j' hj'
+      rcases Nat.lt_trichotomy k' k with hlt | heq | hgt
+      · have := selStarts_mono hm (k' + 1) k (by omega); omega
+      · subst heq; omega
+      · have := selStarts_strictMono hm k k' hgt; omega
+    rw [dite_eq_right hno]
+  have hCanon_child : ∀ k j, j < d1Deg w m k →
+      ∀ s, d2ChildPos w m k j ≤ s → s < d2ChildEnd w m k j →
+        let p := d2ChildPos w m k j
+        let c := countTrue (fun u => isD3 (w u)) p (s + 1)
+        σCanon (s + 1) =
+          if 2 ≤ d2Deg w m k j then
+            (if c = 0 then .ge2Root else if c = 1 then .ge2First else .ge2Rest)
+          else (if c = 0 then .eq1Root else .eq1First) := by
+    intro k j hj s hs1 hs2
+    have hex : ∃ k' j', j' < d1Deg w m k' ∧ d2ChildPos w m k' j' ≤ s ∧ s < d2ChildEnd w m k' j' :=
+      ⟨k, j, hj, hs1, hs2⟩
+    dsimp only [σCanon]; rw [dite_eq_left hex]
+    let k' := Classical.choose hex
+    let j' := Classical.choose (Classical.choose_spec hex)
+    have hsp' := Classical.choose_spec (Classical.choose_spec hex)
+    have h1 := rtree4_d2Child_spec hT hm k j hj
+    have h2 := rtree4_d2Child_spec hT hm k' j' hsp'.1
+    have hpEq : d2ChildPos w m k' j' = d2ChildPos w m k j :=
+      Option.some.inj ((h2.2.2.2.2.2.2.2 s hsp'.2.1 hsp'.2.2).symm.trans (h1.2.2.2.2.2.2.2 s hs1 hs2))
+    have ⟨hkEq, hjEq⟩ := rtree4_d2ChildPos_inj hT hm hsp'.1 hj hpEq
+    exact (show ∀ a b, a = k → b = j →
+      (if 2 ≤ d2Deg w m a b then
+        (if countTrue (fun u => isD3 (w u)) (d2ChildPos w m a b) (s + 1) = 0 then View5State.ge2Root
+         else if countTrue (fun u => isD3 (w u)) (d2ChildPos w m a b) (s + 1) = 1 then View5State.ge2First
+         else View5State.ge2Rest)
+       else (if countTrue (fun u => isD3 (w u)) (d2ChildPos w m a b) (s + 1) = 0 then View5State.eq1Root
+             else View5State.eq1First)) =
+      (if 2 ≤ d2Deg w m k j then
+        (if countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1) = 0 then View5State.ge2Root
+         else if countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1) = 1 then View5State.ge2First
+         else View5State.ge2Rest)
+       else (if countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1) = 0 then View5State.eq1Root
+             else View5State.eq1First)) by rintro _ _ rfl rfl; rfl) k' j' hkEq hjEq
+  -- Helper: `countTrue (isD3 ∘ w) p (s + 1)` advances by `1` on `.d3` and `0` otherwise.
+  have hCntStep : ∀ p s, p ≤ s →
+      countTrue (fun u => isD3 (w u)) p (s + 1) =
+        countTrue (fun u => isD3 (w u)) p s + (if isD3 (w s) = true then 1 else 0) := by
+    intro p s hps
+    dsimp only [countTrue]
+    have h1 : s + 1 - p = (s - p) + 1 := by omega
+    rw [h1]; dsimp only [countTrueLen]
+    rw [show p + (s - p) = s by omega]
+  have hCntStep_d3 : ∀ p s, p ≤ s → w s = .d3 →
+      countTrue (fun u => isD3 (w u)) p (s + 1) = countTrue (fun u => isD3 (w u)) p s + 1 := by
+    intro p s hps hw; rw [hCntStep p s hps, hw]; rfl
+  have hCntStep_d4 : ∀ p s, p ≤ s → w s = .d4 →
+      countTrue (fun u => isD3 (w u)) p (s + 1) = countTrue (fun u => isD3 (w u)) p s := by
+    intro p s hps hw; rw [hCntStep p s hps, hw]; rfl
+  have hCntAtP : ∀ k j, j < d1Deg w m k →
+      countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (d2ChildPos w m k j + 1) = 0 := by
+    intro k j hj
+    have hsp := rtree4_d2Child_spec hT hm k j hj
+    have hD2 := hsp.2.2.2.1
+    rw [hCntStep _ _ (Nat.le_refl _)]
+    have h0 : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (d2ChildPos w m k j) = 0 := by
+      simp [countTrue, countTrueLen]
+    have hnd3 : isD3 (w (d2ChildPos w m k j)) = false := by
+      cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2, isD3] at hD2 ⊢
+    rw [h0, hnd3]; rfl
+  have hCntPosAfterP : ∀ k j, j < d1Deg w m k →
+      ∀ s, d2ChildPos w m k j < s → s < d2ChildEnd w m k j →
+        1 ≤ countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1) ∧
+        countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1) ≤ d2Deg w m k j := by
+    intro k j hj s hs1 hs2
+    have hsp := rtree4_d2Child_spec hT hm k j hj
+    have hd3_1 : w (d2ChildPos w m k j + 1) = .d3 := (hT.2.2.2.1 _).2.1 hsp.2.2.2.1
+    have hmono : ∀ a b, d2ChildPos w m k j ≤ a → a ≤ b →
+        countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) a ≤
+        countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) b := by
+      intro a b ha hab
+      dsimp only [countTrue]
+      have hsp' : b - d2ChildPos w m k j = (a - d2ChildPos w m k j) + (b - a) := by omega
+      rw [hsp', countTrueLen_add]; omega
+    have hAt1 : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (d2ChildPos w m k j + 2) = 1 := by
+      rw [hCntStep _ _ (by omega), hCntAtP k j hj, hd3_1]; rfl
+    exact ⟨by have := hmono (d2ChildPos w m k j + 2) (s + 1) (by omega) (by omega); omega,
+           hmono (s + 1) (d2ChildEnd w m k j) (by omega) (by omega)⟩
+  -- Helper: at the boundary `s + 1 = m k` or `s + 1 = d2ChildPos k j`, `σCanon (s + 1) ∈ {.ge2Rest, .eq1First}`!
+  have hCanonEndOk : ∀ t, (isD1 (w t) = true ∨ isD2 (w t) = true) →
+      σCanon t = .ge2Rest ∨ σCanon t = .eq1First := by
+    intro t h12
+    cases t with
+    | zero => exact Or.inr rfl
+    | succ s =>
+      rcases rtree4_pos_locate hT hm s with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+      · rw [hCanon_d1 k]; exact Or.inr rfl
+      · have hsp := rtree4_d2Child_spec hT hm k j hj
+        have hsEnd : s + 1 = d2ChildEnd w m k j := by
+          by_cases hlt : s + 1 < d2ChildEnd w m k j
+          · have hno := hsp.2.2.2.2.1 (s + 1) (by omega) hlt
+            rcases h12 with h1 | h2
+            · rw [hno.1] at h1; exact nomatch h1
+            · rw [hno.2] at h2; exact nomatch h2
+          · omega
+        rw [hCanon_child k j hj s hs1 hs2, hsEnd]
+        have hdeg1 := hsp.2.2.2.2.2.2.1
+        have hd2e : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (d2ChildEnd w m k j) = d2Deg w m k j := rfl
+        rw [hd2e]
+        by_cases h2 : 2 ≤ d2Deg w m k j
+        · rw [ite_eq_left h2, ite_eq_right (by omega), ite_eq_right (by omega)]; exact Or.inl rfl
+        · rw [ite_eq_right h2, ite_eq_right (by omega)]; exact Or.inr rfl
+  -- 1. Prove `View5Run w σCanon`!
+  have hCanonRun : View5Run w σCanon := by
+    refine ⟨rfl, fun t => ?_⟩
+    rcases rtree4_pos_locate hT hm t with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+    · have hd1 : w (m k) = .d1 := by
+        have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+      have hok := hCanonEndOk (m k) (Or.inl (by rw [hd1]; rfl))
+      rw [hd1, hCanon_d1 k]; exact ⟨hok, rfl⟩
+    · have hsp := rtree4_d2Child_spec hT hm k j hj
+      by_cases hAt : t = d2ChildPos w m k j
+      · subst hAt
+        have hD2 := hsp.2.2.2.1
+        have hok := hCanonEndOk (d2ChildPos w m k j) (Or.inr hD2)
+        rw [hCanon_child k j hj _ (Nat.le_refl _) hsp.2.1, hCntAtP k j hj]
+        cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2] at hD2
+        dsimp only [View5Step]
+        refine ⟨hok, ?_⟩
+        by_cases h2 : 2 ≤ d2Deg w m k j
+        · rw [ite_eq_left h2]; exact Or.inl rfl
+        · rw [ite_eq_right h2]; exact Or.inr rfl
+      · have hno12 := hsp.2.2.2.2.1 t (by omega) hs2
+        have htree := hT.1 t
+        have hprev := hCanon_child k j hj (t - 1) (by omega) (by omega)
+        rw [show t - 1 + 1 = t by omega] at hprev
+        rw [hCanon_child k j hj t hs1 hs2, hprev]
+        have hbdCnt := hCntPosAfterP k j hj t (by omega) hs2
+        cases hw : w t with
+        | d1 => simp [hw, isD1] at hno12
+        | d2 _ => simp [hw, isD2] at hno12
+        | d3 =>
+          have hstepCnt := hCntStep_d3 (d2ChildPos w m k j) t hs1 hw
+          dsimp only [View5Step]
+          by_cases h2 : 2 ≤ d2Deg w m k j
+          · rw [ite_eq_left h2, ite_eq_left h2, hstepCnt]
+            match hc : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) t with
+            | 0 => exact Or.inl ⟨rfl, rfl⟩
+            | 1 => exact Or.inr (Or.inl ⟨rfl, rfl⟩)
+            | _ + 2 => exact Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))
+          · rw [ite_eq_right h2, ite_eq_right h2]
+            have hdegEq1 : d2Deg w m k j = 1 := by have := hsp.2.2.2.2.2.2.1; omega
+            have hc0 : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) t = 0 := by omega
+            rw [hstepCnt, hc0]; exact Or.inr (Or.inr (Or.inr ⟨rfl, rfl⟩))
+        | d4 =>
+          have hstepCnt := hCntStep_d4 (d2ChildPos w m k j) t hs1 hw
+          -- `.d4` cannot immediately follow `.d2`, so `countTrue ... t ≥ 1`!
+          have hcPos : 1 ≤ countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) t := by omega
+          dsimp only [View5Step]
+          by_cases h2 : 2 ≤ d2Deg w m k j
+          · rw [ite_eq_left h2, ite_eq_left h2, hstepCnt]
+            match hc : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) t with
+            | 0 => omega
+            | 1 => exact Or.inl ⟨rfl, rfl⟩
+            | _ + 2 => exact Or.inr (Or.inl ⟨rfl, rfl⟩)
+          · rw [ite_eq_right h2, ite_eq_right h2, hstepCnt]
+            rw [ite_eq_right (by omega)]
+            exact Or.inr (Or.inr ⟨rfl, rfl⟩)
+        | bit _ => simp [hw, isTreeSym] at htree
+  -- 2. Prove UNIQUENESS: ANY `View5Run w σ'` equals `σCanon`!
+  have hUniq : ∀ σ', View5Run w σ' → σ' = σCanon := by
+    intro σ' hRun'
+    have hD1' : ∀ k, σ' (m k + 1) = .eq1First := fun k => by
+      have hd1 : w (m k) = .d1 := by
+        have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+      have hst := hRun'.2 (m k); rw [hd1] at hst; exact hst.2
+    -- Inside any `.d2` child `[p, e)`, once `σ' (p + 1)` is fixed (`.ge2Root` or `.eq1Root`),
+    -- every subsequent step inside `(p, e)` is deterministic!
+    have hPropGe2 : ∀ k j, j < d1Deg w m k → σ' (d2ChildPos w m k j + 1) = .ge2Root →
+        ∀ s, d2ChildPos w m k j ≤ s → s < d2ChildEnd w m k j →
+          let c := countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1)
+          σ' (s + 1) = if c = 0 then .ge2Root else if c = 1 then .ge2First else .ge2Rest := by
+      intro k j hj hroot s
+      induction s with
+      | zero => intro h1 _; have := (rtree4_d2Child_spec hT hm k j hj).1; omega
+      | succ s' ih =>
+        intro h1 h2
+        by_cases hEq : s' + 1 = d2ChildPos w m k j
+        · rw [hEq, hCntAtP k j hj]; exact hroot
+        · have hsp := rtree4_d2Child_spec hT hm k j hj
+          have hprev := ih (by omega) (by omega)
+          have hno12 := hsp.2.2.2.2.1 (s' + 1) (by omega) h2
+          have htree := hT.1 (s' + 1)
+          have hstep := hRun'.2 (s' + 1)
+          rw [hprev] at hstep
+          cases hw : w (s' + 1) with
+          | d1 => simp [hw, isD1] at hno12
+          | d2 _ => simp [hw, isD2] at hno12
+          | d3 =>
+            have hsc := hCntStep_d3 (d2ChildPos w m k j) (s' + 1) (by omega) hw
+            rw [hw] at hstep; dsimp only; rw [hsc]
+            match hc : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s' + 1) with
+            | 0 => rw [hc] at hstep; rcases hstep with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+            | 1 => rw [hc] at hstep; rcases hstep with ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+            | _ + 2 => rw [hc] at hstep; rcases hstep with ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+          | d4 =>
+            have hsc := hCntStep_d4 (d2ChildPos w m k j) (s' + 1) (by omega) hw
+            rw [hw] at hstep; dsimp only; rw [hsc]
+            match hc : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s' + 1) with
+            | 0 => rw [hc] at hstep; rcases hstep with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> cases h
+            | 1 => rw [hc] at hstep; rcases hstep with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+            | _ + 2 => rw [hc] at hstep; rcases hstep with ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩ <;> first | exact h | cases h
+          | bit _ => simp [hw, isTreeSym] at htree
+    have hPropEq1 : ∀ k j, j < d1Deg w m k → σ' (d2ChildPos w m k j + 1) = .eq1Root →
+        ∀ s, d2ChildPos w m k j ≤ s → s < d2ChildEnd w m k j →
+          let c := countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s + 1)
+          c ≤ 1 ∧ σ' (s + 1) = if c = 0 then .eq1Root else .eq1First := by
+      intro k j hj hroot s
+      induction s with
+      | zero => intro h1 _; have := (rtree4_d2Child_spec hT hm k j hj).1; omega
+      | succ s' ih =>
+        intro h1 h2
+        by_cases hEq : s' + 1 = d2ChildPos w m k j
+        · rw [hEq, hCntAtP k j hj]; exact ⟨by omega, hroot⟩
+        · have hsp := rtree4_d2Child_spec hT hm k j hj
+          rcases ih (by omega) (by omega) with ⟨hcle, hprev⟩
+          have hno12 := hsp.2.2.2.2.1 (s' + 1) (by omega) h2
+          have htree := hT.1 (s' + 1)
+          have hstep := hRun'.2 (s' + 1)
+          rw [hprev] at hstep
+          cases hw : w (s' + 1) with
+          | d1 => simp [hw, isD1] at hno12
+          | d2 _ => simp [hw, isD2] at hno12
+          | d3 =>
+            have hsc := hCntStep_d3 (d2ChildPos w m k j) (s' + 1) (by omega) hw
+            rw [hw] at hstep; dsimp only; rw [hsc]
+            match hc : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s' + 1) with
+            | 0 =>
+              rw [hc] at hstep
+              refine ⟨by omega, ?_⟩
+              rcases hstep with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ <;> first | exact h | cases h
+            | _ + 1 =>
+              rw [hc] at hstep
+              rcases hstep with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> cases h
+          | d4 =>
+            have hsc := hCntStep_d4 (d2ChildPos w m k j) (s' + 1) (by omega) hw
+            rw [hw] at hstep; dsimp only; rw [hsc]
+            match hc : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (s' + 1) with
+            | 0 => rw [hc] at hstep; rcases hstep with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> cases h
+            | _ + 1 =>
+              rw [hc] at hstep
+              refine ⟨by omega, ?_⟩
+              rcases hstep with ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h⟩ <;> first | exact h | cases h
+          | bit _ => simp [hw, isTreeSym] at htree
+    -- Pin exact choice at every `.d2` root `d2ChildPos k j`:
+    have hAtRoot' : ∀ k j, j < d1Deg w m k →
+        σ' (d2ChildPos w m k j + 1) = if 2 ≤ d2Deg w m k j then .ge2Root else .eq1Root := by
+      intro k j hj
+      have hsp := rtree4_d2Child_spec hT hm k j hj
+      have hD2 := hsp.2.2.2.1
+      have hstep := hRun'.2 (d2ChildPos w m k j)
+      have hchoice : σ' (d2ChildPos w m k j + 1) = .ge2Root ∨ σ' (d2ChildPos w m k j + 1) = .eq1Root := by
+        cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2] at hD2
+        rw [hw] at hstep; exact hstep.2
+      have hEndStep := hRun'.2 (d2ChildEnd w m k j)
+      have hEndNeed : σ' (d2ChildEnd w m k j) = .ge2Rest ∨ σ' (d2ChildEnd w m k j) = .eq1First := by
+        rcases hsp.2.2.2.2.2.1 with hEndM | hEndD2
+        · have hd1 : w (d2ChildEnd w m k j) = .d1 := by
+            rw [hEndM]; have h := (hm.2 (m (k + 1))).mpr ⟨k + 1, rfl⟩
+            cases hw : w (m (k + 1)) <;> simp [hw, isD1] at h ⊢
+          rw [hd1] at hEndStep; exact hEndStep.1
+        · cases hw : w (d2ChildEnd w m k j) <;> simp [hw, isD2] at hEndD2
+          rw [hw] at hEndStep; exact hEndStep.1
+      have hEndGe : d2ChildPos w m k j ≤ d2ChildEnd w m k j - 1 := by omega
+      have hEndLt : d2ChildEnd w m k j - 1 < d2ChildEnd w m k j := by omega
+      have hEndSucc : (d2ChildEnd w m k j - 1) + 1 = d2ChildEnd w m k j := by omega
+      by_cases h2 : 2 ≤ d2Deg w m k j
+      · rw [ite_eq_left h2]
+        rcases hchoice with hge | heq
+        · exact hge
+        · have hle := (hPropEq1 k j hj heq (d2ChildEnd w m k j - 1) hEndGe hEndLt).1
+          rw [hEndSucc] at hle; dsimp only [d2Deg] at h2; omega
+      · rw [ite_eq_right h2]
+        rcases hchoice with hge | heq
+        · have hEndEq := hPropGe2 k j hj hge (d2ChildEnd w m k j - 1) hEndGe hEndLt
+          rw [hEndSucc] at hEndEq
+          have hdeg1 : d2Deg w m k j = 1 := by have := hsp.2.2.2.2.2.2.1; omega
+          change σ' (d2ChildEnd w m k j) = (if d2Deg w m k j = 0 then .ge2Root else if d2Deg w m k j = 1 then .ge2First else .ge2Rest) at hEndEq
+          rw [hdeg1] at hEndEq
+          rw [hEndEq] at hEndNeed; rcases hEndNeed with h | h <;> cases h
+        · exact heq
+    funext t
+    cases t with
+    | zero => exact hRun'.1
+    | succ s =>
+      rcases rtree4_pos_locate hT hm s with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+      · rw [hD1' k, hCanon_d1 k]
+      · rw [hCanon_child k j hj s hs1 hs2]
+        have hr := hAtRoot' k j hj
+        by_cases h2 : 2 ≤ d2Deg w m k j
+        · rw [ite_eq_left h2] at hr ⊢
+          exact hPropGe2 k j hj hr s hs1 hs2
+        · rw [ite_eq_right h2] at hr ⊢
+          exact (hPropEq1 k j hj hr s hs1 hs2).2
+  -- 3. Prove `d2HasGe2D3` exactness and local `(M, D, L)` readout for ALL Views `5a_b, 5b_b`!
+  have hGe2Exact : ∀ t, d2HasGe2D3 w t = true ↔ isD2 (w t) = true ∧ σCanon (t + 1) = .ge2Root := by
+    intro t
+    rw [d2HasGe2D3_iff hT hm t]
+    constructor
+    · rintro ⟨k, j, hj, rfl, h2⟩
+      have hsp := rtree4_d2Child_spec hT hm k j hj
+      refine ⟨hsp.2.2.2.1, ?_⟩
+      rw [hCanon_child k j hj _ (Nat.le_refl _) hsp.2.1, hCntAtP k j hj, ite_eq_left h2]; rfl
+    · rintro ⟨hD2, hst⟩
+      rcases rtree4_d2_locate hT hm t hD2 with ⟨k, j, hj, rfl⟩
+      have hsp := rtree4_d2Child_spec hT hm k j hj
+      rw [hCanon_child k j hj _ (Nat.le_refl _) hsp.2.1, hCntAtP k j hj] at hst
+      by_cases h2 : 2 ≤ d2Deg w m k j
+      · exact ⟨k, j, hj, rfl, h2⟩
+      · rw [ite_eq_right h2] at hst; cases hst
+  -- Helper: inside any `.d2` subtree, `σCanon (t + 1) = .ge2Rest` iff `d2HasGe2D3` AND past first `.d3`!
+  have hD3Rest : ∀ t, isD3 (w t) = true →
+      ((inMarkedD2 (d2HasGe2D3 w) w t = true ∧ 0 < t ∧ isD2 (w (t - 1)) = false) ↔
+       σCanon (t + 1) = .ge2Rest) := by
+    intro t hD3
+    rcases rtree4_pos_locate hT hm t with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+    · have hd1 : isD1 (w (m k)) = true := (hm.2 (m k)).mpr ⟨k, rfl⟩
+      cases hw : w (m k) <;> simp [hw, isD1, isD3] at hd1 hD3
+    · have hsp := rtree4_d2Child_spec hT hm k j hj
+      have hgtP : d2ChildPos w m k j < t := by
+        by_cases hEq : t = d2ChildPos w m k j
+        · subst hEq; have hD2 := hsp.2.2.2.1
+          cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2, isD3] at hD2 hD3
+        · omega
+      have hInGe2 : inMarkedD2 (d2HasGe2D3 w) w t = true ↔ 2 ≤ d2Deg w m k j := by
+        dsimp only [inMarkedD2]; rw [hsp.2.2.2.2.2.2.2 t hs1 hs2, d2HasGe2D3_iff hT hm]
+        exact ⟨fun ⟨k', j', hj', hpEq, h2⟩ => by
+                 have ⟨hk, hj'⟩ := rtree4_d2ChildPos_inj hT hm hj hj' hpEq
+                 rw [hk, hj']; exact h2,
+               fun h2 => ⟨k, j, hj, rfl, h2⟩⟩
+      have hD3First : (0 < t ∧ isD2 (w (t - 1)) = false) ↔
+          2 ≤ countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (t + 1) := by
+        have hCntBd := hCntPosAfterP k j hj t hgtP hs2
+        have hd3_1 : w (d2ChildPos w m k j + 1) = .d3 := (hT.2.2.2.1 _).2.1 hsp.2.2.2.1
+        constructor
+        · rintro ⟨_, hnd2⟩
+          have hgt1 : d2ChildPos w m k j + 1 < t := by
+            by_cases hEq : t = d2ChildPos w m k j + 1
+            · rw [hEq, Nat.add_sub_cancel] at hnd2; rw [hsp.2.2.2.1] at hnd2; exact nomatch hnd2
+            · omega
+          have hcnt2 := countTrueLen_gt_of_strictMono (fun u => isD3 (w u)) (d2ChildPos w m k j)
+            (t + 1 - d2ChildPos w m k j) 1 (fun i => if i = 0 then d2ChildPos w m k j + 1 else t)
+            (fun a b hab => by cases a <;> cases b <;> simp <;> omega)
+            (fun i hi => by
+              cases i with
+              | zero => simp only [↓reduceIte]; exact ⟨by omega, by omega, by rw [hd3_1]; rfl⟩
+              | succ _ => simp only [Nat.succ_ne_zero, ↓reduceIte]; exact ⟨by omega, by omega, hD3⟩)
+          dsimp only [countTrue]; omega
+        · intro hc2
+          refine ⟨by omega, ?_⟩
+          by_cases hEq : t = d2ChildPos w m k j + 1
+          · rw [hEq] at hc2
+            have hAt1 : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (d2ChildPos w m k j + 1 + 1) = 1 := by
+              rw [hCntStep_d3 _ _ (by omega) hd3_1, hCntAtP k j hj]
+            omega
+          · exact (hsp.2.2.2.2.1 (t - 1) (by omega) (by omega)).2
+      rw [hInGe2, hD3First, hCanon_child k j hj t hs1 hs2]
+      have hCntBd := hCntPosAfterP k j hj t hgtP hs2
+      by_cases h2 : 2 ≤ d2Deg w m k j
+      · rw [ite_eq_left h2, ite_eq_right (by omega)]
+        by_cases hc1 : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (t + 1) = 1
+        · rw [ite_eq_left hc1]
+          exact ⟨fun ⟨_, h⟩ => by omega, fun h => by cases h⟩
+        · rw [ite_eq_right hc1]; exact ⟨fun _ => rfl, fun _ => ⟨h2, by omega⟩⟩
+      · rw [ite_eq_right h2, ite_eq_right (by omega)]
+        exact ⟨fun h => absurd h.1 h2, fun h => by cases h⟩
+  have hD4Rest : ∀ t, isD4 (w t) = true →
+      ((inMarkedD2 (d2HasGe2D3 w) w t = true ∧ inSecondOrLaterD3 w t = true) ↔
+       σCanon (t + 1) = .ge2Rest) := by
+    intro t hD4
+    rcases rtree4_pos_locate hT hm t with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+    · have hd1 : isD1 (w (m k)) = true := (hm.2 (m k)).mpr ⟨k, rfl⟩
+      cases hw : w (m k) <;> simp [hw, isD1, isD4] at hd1 hD4
+    · have hsp := rtree4_d2Child_spec hT hm k j hj
+      have hgtP : d2ChildPos w m k j < t := by
+        by_cases hEq : t = d2ChildPos w m k j
+        · subst hEq; have hD2 := hsp.2.2.2.1
+          cases hw : w (d2ChildPos w m k j) <;> simp [hw, isD2, isD4] at hD2 hD4
+        · omega
+      have hd3_1 : w (d2ChildPos w m k j + 1) = .d3 := (hT.2.2.2.1 _).2.1 hsp.2.2.2.1
+      have hgt1 : d2ChildPos w m k j + 1 < t := by
+        by_cases hEq : t = d2ChildPos w m k j + 1
+        · rw [hEq, hd3_1] at hD4; exact nomatch hD4
+        · omega
+      -- Locate the latest `.d3` ≤ `t`: it lies in `[d2ChildPos k j + 1, t)`!
+      have hLatD3 : ∃ d3p, latestTrue (fun u => isD3 (w u)) t = some d3p ∧
+          d2ChildPos w m k j + 1 ≤ d3p ∧ d3p < t ∧ isD3 (w d3p) = true ∧
+          ∀ q, d3p < q → q ≤ t → isD3 (w q) = false := by
+        have hne : ∀ (P : Nat → Bool) (n q : Nat), q ≤ n → P q = true → latestTrue P n ≠ none := by
+          intro P n
+          induction n with
+          | zero =>
+            intro q hq hP
+            have hq0 : q = 0 := by omega
+            rw [hq0] at hP
+            simp [latestTrue, hP]
+          | succ n' ih =>
+            intro q hq hP
+            by_cases hPn : P (n' + 1) = true
+            · simp [latestTrue, hPn]
+            · have hq' : q ≤ n' := by
+                by_cases hEq : q = n' + 1
+                · subst hEq; exact absurd hP hPn
+                · omega
+              simp [latestTrue, hPn]; exact ih q hq' hP
+        cases hlat : latestTrue (fun u => isD3 (w u)) t with
+        | none =>
+          exact absurd hlat (hne (fun u => isD3 (w u)) t (d2ChildPos w m k j + 1) (by omega) (by rw [hd3_1]; rfl))
+        | some d3p =>
+          rcases (latestTrue_eq_some_iff (fun u => isD3 (w u)) t d3p).mp hlat with ⟨hle, hd3p, hno⟩
+          have hge1 : d2ChildPos w m k j + 1 ≤ d3p := by
+            by_cases hlt : d3p < d2ChildPos w m k j + 1
+            · have := hno (d2ChildPos w m k j + 1) hlt (by omega)
+              rw [hd3_1] at this; exact nomatch this
+            · omega
+          have hltT : d3p < t := by
+            by_cases hEq : d3p = t
+            · subst hEq; cases hw : w d3p <;> simp [hw, isD3, isD4] at hd3p hD4
+            · omega
+          exact ⟨d3p, rfl, hge1, hltT, hd3p, hno⟩
+      rcases hLatD3 with ⟨d3p, hlatD3, hd3Ge, hd3Lt, hd3Is, hnoD3⟩
+      -- Count of `.d3` in `[p, t + 1)` equals count in `[p, d3p + 1)`!
+      have hCntEq : countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (t + 1) =
+          countTrue (fun u => isD3 (w u)) (d2ChildPos w m k j) (d3p + 1) := by
+        dsimp only [countTrue]
+        have hsp' : t + 1 - d2ChildPos w m k j = (d3p + 1 - d2ChildPos w m k j) + (t - d3p) := by omega
+        rw [hsp', countTrueLen_add]
+        have h0 : countTrueLen (fun u => isD3 (w u)) (d2ChildPos w m k j + (d3p + 1 - d2ChildPos w m k j)) (t - d3p) = 0 := by
+          apply countTrueLen_zero_of_false; intro q hq1 hq2; exact hnoD3 q (by omega) (by omega)
+        omega
+      have hSameCanon : σCanon (t + 1) = σCanon (d3p + 1) := by
+        rw [hCanon_child k j hj t hs1 hs2, hCanon_child k j hj d3p (by omega) (by omega), hCntEq]
+      have hSameIn : inMarkedD2 (d2HasGe2D3 w) w t = inMarkedD2 (d2HasGe2D3 w) w d3p := by
+        dsimp only [inMarkedD2]
+        rw [hsp.2.2.2.2.2.2.2 t hs1 hs2, hsp.2.2.2.2.2.2.2 d3p (by omega) (by omega)]
+      have hSecEq : inSecondOrLaterD3 w t = true ↔ (0 < d3p ∧ isD2 (w (d3p - 1)) = false) := by
+        dsimp only [inSecondOrLaterD3]; rw [hlatD3]; simp
+      rw [hSameIn, hSecEq, hSameCanon]
+      exact hD3Rest d3p hd3Is
+  -- Combine with `view4Aut_unique_and_exact` for `v5a b` and `v5b b`!
+  refine ⟨σCanon, hCanonRun, hUniq, hGe2Exact, fun X hOne ρ hRun4 b t => ?_⟩
+  rcases view4Aut_unique_and_exact hOne with ⟨ρ0, _, hUniq0, hOff0, _⟩
+  have hρEq : ρ = ρ0 := hUniq0 ρ hRun4
+  have hOff4 : ∀ (off : Fin 4) (s : Nat),
+      isOffsetD2 w X off s = true ↔ isD2 (w s) = true ∧ ρ (s + 1) = View4State.ofOff off := by
+    rw [hρEq]; exact hOff0
+  have hInOff : ∀ (off : Fin 4),
+      inMarkedD2 (isOffsetD2 w X off) w t = (ρ (t + 1) == View4State.ofOff off) := by
+    intro off
+    apply Bool.eq_iff_iff.mpr; simp only [beq_iff_eq]
+    rcases rtree4_pos_locate hT hm t with ⟨k, rfl⟩ | ⟨k, j, hj, hs1, hs2⟩
+    · have hlat : latestTrue (fun s => isD1 (w s) || isD2 (w s)) (m k) = some (m k) := by
+        rw [latestTrue_eq_some_iff]
+        have hd1 : isD1 (w (m k)) = true := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        exact ⟨Nat.le_refl _, by simp [hd1], fun q h1 h2 => by omega⟩
+      have hd1 : w (m k) = .d1 := by
+        have h := (hm.2 (m k)).mpr ⟨k, rfl⟩
+        cases hw : w (m k) <;> simp [hw, isD1] at h ⊢
+      have hstD1 : ρ (m k + 1) = .preX := by have := hRun4.2 (m k); rw [hd1] at this; exact this.2.2
+      dsimp only [inMarkedD2]; rw [hlat, hstD1]
+      constructor
+      · intro h; rcases (hOff4 off (m k)).mp h with ⟨hD2, _⟩; rw [hd1] at hD2; exact nomatch hD2
+      · intro h; rcases off with ⟨v, hv⟩; match v with | 0 | 1 | 2 | 3 => cases h
+    · have hsp := rtree4_d2Child_spec hT hm k j hj
+      dsimp only [inMarkedD2]; rw [hsp.2.2.2.2.2.2.2 t hs1 hs2, hOff4 off (d2ChildPos w m k j)]
+      -- On `(d2ChildPos k j, d2ChildEnd k j]`, `ρ` is constant!
+      have hConst4 : ∀ s, d2ChildPos w m k j < s → s ≤ d2ChildEnd w m k j →
+          ρ s = ρ (d2ChildPos w m k j + 1) := by
+        intro s
+        induction s with
+        | zero => intro h1 _; omega
+        | succ s' ih =>
+          intro h1 h2
+          by_cases hEq : s' = d2ChildPos w m k j
+          · rw [hEq]
+          · have hno12 := hsp.2.2.2.2.1 s' (by omega) (by omega)
+            have htree := hT.1 s'
+            have hstep := hRun4.2 s'
+            rw [← ih (by omega) (by omega)]
+            cases hw : w s' with
+            | d1 => simp [hw, isD1] at hno12
+            | d2 _ => simp [hw, isD2] at hno12
+            | d3 => rw [hw] at hstep; exact hstep.2
+            | d4 => rw [hw] at hstep; exact hstep.2
+            | bit _ => simp [hw, isTreeSym] at htree
+      rw [hConst4 (t + 1) (by omega) (by omega)]
+      exact ⟨fun h => h.2, fun h => ⟨hsp.2.2.2.1, h⟩⟩
+  have hDecExact : ∀ (o1 o2 : Fin 4),
+      let dm := decViewMarkers w (isOffsetD2 w X o1) (isOffsetD2 w X o2)
+      let s1 := View4State.ofOff o1
+      let s2 := View4State.ofOff o2
+      dm.1 t = (isD2 (w t) && ((ρ (t + 1) == s1) || (ρ (t + 1) == s2 && σCanon (t + 1) == .ge2Root))) ∧
+      dm.2.1 t = (isD3 (w t) && ((ρ (t + 1) == s1) || (ρ (t + 1) == s2 && σCanon (t + 1) == .ge2Rest))) ∧
+      dm.2.2 t = (isD4 (w t) && ((ρ (t + 1) == s1) || (ρ (t + 1) == s2 && σCanon (t + 1) == .ge2Rest))) := by
+    intro o1 o2
+    have hInAnd : inMarkedD2 (fun s => isOffsetD2 w X o2 s && d2HasGe2D3 w s) w t =
+        (inMarkedD2 (isOffsetD2 w X o2) w t && inMarkedD2 (d2HasGe2D3 w) w t) := by
+      dsimp only [inMarkedD2]; cases latestTrue (fun s => isD1 (w s) || isD2 (w s)) t <;> rfl
+    refine ⟨?_, ?_, ?_⟩
+    · apply Bool.eq_iff_iff.mpr
+      simp only [decViewMarkers, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, hOff4, hGe2Exact]
+      constructor
+      · rintro (⟨h1, h2⟩ | ⟨⟨h1, h2⟩, ⟨_, h3⟩⟩)
+        · exact ⟨h1, Or.inl h2⟩
+        · exact ⟨h1, Or.inr ⟨h2, h3⟩⟩
+      · rintro ⟨h1, h2 | ⟨h2, h3⟩⟩
+        · exact Or.inl ⟨h1, h2⟩
+        · exact Or.inr ⟨⟨h1, h2⟩, ⟨h1, h3⟩⟩
+    · apply Bool.eq_iff_iff.mpr
+      simp only [decViewMarkers, hInAnd, hInOff, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+        decide_eq_true_eq, Bool.not_eq_true']
+      constructor
+      · rintro ⟨hD3, h1 | ⟨⟨h2, hInG⟩, hgt0, hnd2⟩⟩
+        · exact ⟨hD3, Or.inl h1⟩
+        · exact ⟨hD3, Or.inr ⟨h2, (hD3Rest t hD3).mp ⟨hInG, hgt0, hnd2⟩⟩⟩
+      · rintro ⟨hD3, h1 | ⟨h2, hrest⟩⟩
+        · exact ⟨hD3, Or.inl h1⟩
+        · rcases (hD3Rest t hD3).mpr hrest with ⟨hInG, hgt0, hnd2⟩
+          exact ⟨hD3, Or.inr ⟨⟨h2, hInG⟩, hgt0, hnd2⟩⟩
+    · apply Bool.eq_iff_iff.mpr
+      simp only [decViewMarkers, hInAnd, hInOff, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq]
+      constructor
+      · rintro ⟨hD4, h1 | ⟨⟨h2, hInG⟩, hsec⟩⟩
+        · exact ⟨hD4, Or.inl h1⟩
+        · exact ⟨hD4, Or.inr ⟨h2, (hD4Rest t hD4).mp ⟨hInG, hsec⟩⟩⟩
+      · rintro ⟨hD4, h1 | ⟨h2, hrest⟩⟩
+        · exact ⟨hD4, Or.inl h1⟩
+        · rcases (hD4Rest t hD4).mpr hrest with ⟨hInG, hsec⟩
+          exact ⟨hD4, Or.inr ⟨⟨h2, hInG⟩, hsec⟩⟩
+  let oA : Fin 4 := if b then ⟨1, by decide⟩ else ⟨0, by decide⟩
+  let oB : Fin 4 := if b then ⟨3, by decide⟩ else ⟨2, by decide⟩
+  have h5a := hDecExact oA oB
+  have h5b := hDecExact oB oA
+  exact ⟨h5a.1, h5a.2.1, h5a.2.2, h5b.1, h5b.2.1, h5b.2.2⟩
 
 end
 

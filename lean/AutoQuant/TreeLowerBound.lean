@@ -1271,6 +1271,306 @@ def SpaceATM.AcceptingCompTree {Q A : Type} (M : SpaceATM Q A) (w : List A) (N :
     (τ : ATMCompTree Q A) : Prop :=
   τ.rootCfg = M.initCfg w N ∧ M.ValidCompTree N τ
 
+/-! ### Exact Bottom-Up `(m + 1)`-State Reverse Initial-Configuration DFA (Appendix A.2) -/
+
+/-- Partial deterministic transition of the `(m + 1)`-state reverse bottom-up DFA
+    (states `Fin (w.length + 1)`: `r_m` expecting `⊔*`, down to accepting state `r_0`,
+    `none` = reject sink) scanning a configuration spine from right (`N - 1`) to left (`0`).
+    Handles `m = 1` cleanly (`r_1 --(q_0, w_0)--> r_0`) and uses `w_i ≠ M.blank` for determinism. -/
+def initDFAStep {Q A : Type} [DecidableEq Q] [DecidableEq A]
+    (M : SpaceATM Q A) (w : List A) (st : Fin (w.length + 1)) (sym : ExtSym Q A) :
+    Option (Fin (w.length + 1)) :=
+  if h0 : st.val = 0 then
+    none
+  else if hm : st.val = w.length then
+    if sym = .tape M.blank then some st
+    else if h1 : st.val = 1 then
+      if sym = .head M.qInit (w[0]'(by omega)) then some ⟨0, Nat.zero_lt_succ _⟩ else none
+    else
+      if sym = .tape (w[st.val - 1]'(by omega)) then some ⟨st.val - 1, by omega⟩ else none
+  else if h1 : st.val = 1 then
+    if sym = .head M.qInit (w[0]'(by omega)) then some ⟨0, Nat.zero_lt_succ _⟩ else none
+  else
+    if sym = .tape (w[st.val - 1]'(by omega)) then some ⟨st.val - 1, by omega⟩ else none
+
+/-- Bottom-up evaluation of the `(m + 1)`-state reverse init-config DFA on a cell list `cells`
+    (starting in `r_m = ⟨w.length, _⟩` at `end_cfg = []` and stepping bottom-up). -/
+def initDFARun {Q A : Type} [DecidableEq Q] [DecidableEq A]
+    (M : SpaceATM Q A) (w : List A) : List (ExtSym Q A) → Option (Fin (w.length + 1))
+  | [] => some ⟨w.length, Nat.lt_succ_self _⟩
+  | sym :: rest =>
+    match initDFARun M w rest with
+    | none => none
+    | some st => initDFAStep M w st sym
+
+theorem initDFAState_card (m : Nat) : (FinType.elems (α := Fin (m + 1))).length = m + 1 := by
+  change (finList (m + 1)).length = m + 1
+  have hlen : ∀ n, (finList n).length = n := fun n => by
+    induction n with
+    | zero => rfl
+    | succ k ih => simp [finList, ih]
+  exact hlen (m + 1)
+
+theorem initDFARun_eq_rM_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
+    (M : SpaceATM Q A) (w : List A) (hw : 0 < w.length)
+    (hDisj : ∀ a ∈ w, a ≠ M.blank) :
+    ∀ (cells : List (ExtSym Q A)),
+      initDFARun M w cells = some ⟨w.length, Nat.lt_succ_self _⟩ ↔
+      ∀ s ∈ cells, s = .tape M.blank
+  | [] => by simp [initDFARun]
+  | sym :: rest => by
+    dsimp only [initDFARun]
+    constructor
+    · intro h
+      cases hr : initDFARun M w rest with
+      | none => rw [hr] at h; cases h
+      | some st =>
+        rw [hr] at h
+        dsimp only [initDFAStep] at h
+        by_cases h0 : st.val = 0
+        · rw [dite_eq_left h0] at h; cases h
+        · rw [dite_eq_right h0] at h
+          by_cases hm : st.val = w.length
+          · rw [dite_eq_left hm] at h
+            by_cases hb : sym = .tape M.blank
+            · rw [ite_eq_left hb] at h
+              have hstEq : st = ⟨w.length, Nat.lt_succ_self _⟩ := Fin.ext hm
+              rw [hstEq] at hr
+              intro s hs
+              rcases List.mem_cons.mp hs with rfl | hmem
+              · exact hb
+              · exact (initDFARun_eq_rM_iff M w hw hDisj rest).mp hr s hmem
+            · rw [ite_eq_right hb] at h
+              by_cases h1 : st.val = 1
+              · rw [dite_eq_left h1] at h
+                by_cases hh : sym = .head M.qInit (w[0]'(by omega))
+                · rw [ite_eq_left hh] at h
+                  have hval : (0 : Nat) = w.length := congrArg Fin.val (Option.some.inj h)
+                  omega
+                · rw [ite_eq_right hh] at h; cases h
+              · rw [dite_eq_right h1] at h
+                by_cases ht : sym = .tape (w[st.val - 1]'(by omega))
+                · rw [ite_eq_left ht] at h
+                  have hval : st.val - 1 = w.length := congrArg Fin.val (Option.some.inj h)
+                  omega
+                · rw [ite_eq_right ht] at h; cases h
+          · rw [dite_eq_right hm] at h
+            by_cases h1 : st.val = 1
+            · rw [dite_eq_left h1] at h
+              by_cases hh : sym = .head M.qInit (w[0]'(by omega))
+              · rw [ite_eq_left hh] at h
+                have hval : (0 : Nat) = w.length := congrArg Fin.val (Option.some.inj h)
+                omega
+              · rw [ite_eq_right hh] at h; cases h
+            · rw [dite_eq_right h1] at h
+              by_cases ht : sym = .tape (w[st.val - 1]'(by omega))
+              · rw [ite_eq_left ht] at h
+                have hval : st.val - 1 = w.length := congrArg Fin.val (Option.some.inj h)
+                have hstLt := st.isLt
+                omega
+              · rw [ite_eq_right ht] at h; cases h
+    · intro hall
+      have hsym : sym = .tape M.blank := hall sym List.mem_cons_self
+      have hrest : initDFARun M w rest = some ⟨w.length, Nat.lt_succ_self _⟩ :=
+        (initDFARun_eq_rM_iff M w hw hDisj rest).mpr (fun s hs => hall s (List.mem_cons_of_mem _ hs))
+      rw [hrest]
+      dsimp only [initDFAStep]
+      rw [dite_eq_right (by omega : ¬ (w.length = 0)), dite_eq_left rfl, ite_eq_left hsym]
+
+/-- General suffix invariant of the `(m + 1)`-state reverse DFA for any state `i < w.length`:
+    `initDFARun M w cells = some ⟨i, _⟩` iff `cells` is `w[i..m-1]` (with head at `i = 0`) followed by `⊔*`! -/
+theorem initDFARun_eq_lt_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
+    (M : SpaceATM Q A) (w : List A) (hw : 0 < w.length)
+    (hDisj : ∀ a ∈ w, a ≠ M.blank) :
+    ∀ (cells : List (ExtSym Q A)) (i : Nat) (hi : i < w.length),
+      initDFARun M w cells = some ⟨i, by omega⟩ ↔
+      w.length - i ≤ cells.length ∧
+      (∀ p (hp : p < cells.length),
+        cells[p]'hp =
+          if i + p = 0 then .head M.qInit (w[0]'hw)
+          else if hlt : i + p < w.length then .tape (w[i + p]'hlt)
+          else .tape M.blank)
+  | [], i, hi => by
+    dsimp only [initDFARun]
+    constructor
+    · intro h
+      have hval : w.length = i := congrArg Fin.val (Option.some.inj h)
+      omega
+    · rintro ⟨hlen, _⟩; simp at hlen; omega
+  | sym :: rest, i, hi => by
+    dsimp only [initDFARun]
+    have hNeBlank : ∀ j (hj : j < w.length), w[j]'hj ≠ M.blank :=
+      fun j hj => hDisj (w[j]'hj) (List.getElem_mem hj)
+    constructor
+    · intro h
+      cases hr : initDFARun M w rest with
+      | none => rw [hr] at h; cases h
+      | some st =>
+        rw [hr] at h
+        dsimp only [initDFAStep] at h
+        by_cases h0 : st.val = 0
+        · rw [dite_eq_left h0] at h; cases h
+        · rw [dite_eq_right h0] at h
+          have hstep : st.val = i + 1 ∧
+              sym = (if i = 0 then .head M.qInit (w[0]'hw) else .tape (w[i]'hi)) := by
+            by_cases hm : st.val = w.length
+            · rw [dite_eq_left hm] at h
+              by_cases hb : sym = .tape M.blank
+              · rw [ite_eq_left hb] at h
+                have hval : st.val = i := congrArg Fin.val (Option.some.inj h)
+                omega
+              · rw [ite_eq_right hb] at h
+                by_cases h1 : st.val = 1
+                · rw [dite_eq_left h1] at h
+                  by_cases hh : sym = .head M.qInit (w[0]'(by omega))
+                  · rw [ite_eq_left hh] at h
+                    have hi0 : i = 0 := (congrArg Fin.val (Option.some.inj h)).symm
+                    exact ⟨by omega, by simp [hi0, hh]⟩
+                  · rw [ite_eq_right hh] at h; cases h
+                · rw [dite_eq_right h1] at h
+                  by_cases ht : sym = .tape (w[st.val - 1]'(by omega))
+                  · rw [ite_eq_left ht] at h
+                    have hiEq : st.val - 1 = i := congrArg Fin.val (Option.some.inj h)
+                    exact ⟨by omega, by rw [ite_eq_right (by omega : ¬ (i = 0))]; simpa [hiEq] using ht⟩
+                  · rw [ite_eq_right ht] at h; cases h
+            · rw [dite_eq_right hm] at h
+              by_cases h1 : st.val = 1
+              · rw [dite_eq_left h1] at h
+                by_cases hh : sym = .head M.qInit (w[0]'(by omega))
+                · rw [ite_eq_left hh] at h
+                  have hi0 : i = 0 := (congrArg Fin.val (Option.some.inj h)).symm
+                  exact ⟨by omega, by simp [hi0, hh]⟩
+                · rw [ite_eq_right hh] at h; cases h
+              · rw [dite_eq_right h1] at h
+                by_cases ht : sym = .tape (w[st.val - 1]'(by omega))
+                · rw [ite_eq_left ht] at h
+                  have hiEq : st.val - 1 = i := congrArg Fin.val (Option.some.inj h)
+                  exact ⟨by omega, by rw [ite_eq_right (by omega : ¬ (i = 0))]; simpa [hiEq] using ht⟩
+                · rw [ite_eq_right ht] at h; cases h
+          rcases hstep with ⟨hstVal, hsym⟩
+          by_cases hmNext : i + 1 = w.length
+          · have hstEq : st = ⟨w.length, Nat.lt_succ_self _⟩ := Fin.ext (show st.val = w.length by omega)
+            rw [hstEq] at hr
+            have hallB := (initDFARun_eq_rM_iff M w hw hDisj rest).mp hr
+            refine ⟨by simp; omega, fun p hp => ?_⟩
+            cases p with
+            | zero =>
+              simp only [List.getElem_cons_zero, Nat.add_zero]
+              by_cases hi0 : i = 0
+              · rw [ite_eq_left hi0]; simpa [hi0] using hsym
+              · rw [ite_eq_right hi0, dite_eq_left hi]; simpa [hi0] using hsym
+            | succ p' =>
+              simp only [List.getElem_cons_succ]
+              have hp' : p' < rest.length := by simp at hp; omega
+              rw [ite_eq_right (by omega : ¬ (i + (p' + 1) = 0)),
+                  dite_eq_right (by omega : ¬ (i + (p' + 1) < w.length))]
+              exact hallB (rest[p']'hp') (List.getElem_mem hp')
+          · have hi1 : i + 1 < w.length := by omega
+            have hstEq : st = ⟨i + 1, by omega⟩ := Fin.ext hstVal
+            rw [hstEq] at hr
+            rcases (initDFARun_eq_lt_iff M w hw hDisj rest (i + 1) hi1).mp hr with ⟨hlenR, hcellsR⟩
+            refine ⟨by simp; omega, fun p hp => ?_⟩
+            cases p with
+            | zero =>
+              simp only [List.getElem_cons_zero, Nat.add_zero]
+              by_cases hi0 : i = 0
+              · rw [ite_eq_left hi0]; simpa [hi0] using hsym
+              · rw [ite_eq_right hi0, dite_eq_left hi]; simpa [hi0] using hsym
+            | succ p' =>
+              simp only [List.getElem_cons_succ]
+              have hp' : p' < rest.length := by simp at hp; omega
+              have hR := hcellsR p' hp'
+              have hidx : i + 1 + p' = i + (p' + 1) := by omega
+              rw [hR]
+              rw [ite_eq_right (by omega : ¬ (i + 1 + p' = 0)),
+                  ite_eq_right (by omega : ¬ (i + (p' + 1) = 0))]
+              by_cases hlt : i + (p' + 1) < w.length
+              · rw [dite_eq_left (by omega : i + 1 + p' < w.length), dite_eq_left hlt]
+                simp only [hidx]
+              · rw [dite_eq_right (by omega : ¬ (i + 1 + p' < w.length)), dite_eq_right hlt]
+    · rintro ⟨hlen, hcells⟩
+      have hsym0 := hcells 0 (by simp)
+      simp only [List.getElem_cons_zero, Nat.add_zero] at hsym0
+      by_cases hmNext : i + 1 = w.length
+      · have hrestB : ∀ s ∈ rest, s = .tape M.blank := by
+          intro s hs
+          rcases List.getElem_of_mem hs with ⟨p', hp', rfl⟩
+          have h := hcells (p' + 1) (by simp; omega)
+          simp only [List.getElem_cons_succ] at h
+          rw [ite_eq_right (by omega : ¬ (i + (p' + 1) = 0)),
+              dite_eq_right (by omega : ¬ (i + (p' + 1) < w.length))] at h
+          exact h
+        have hr := (initDFARun_eq_rM_iff M w hw hDisj rest).mpr hrestB
+        rw [hr]; dsimp only [initDFAStep]
+        rw [dite_eq_right (by omega : ¬ (w.length = 0)), dite_eq_left rfl]
+        by_cases hi0 : i = 0
+        · rw [ite_eq_left hi0] at hsym0
+          rw [ite_eq_right (by rw [hsym0]; intro h; cases h),
+              dite_eq_left (by omega : w.length = 1), ite_eq_left hsym0]
+          congr 1; exact Fin.ext hi0.symm
+        · rw [ite_eq_right hi0, dite_eq_left hi] at hsym0
+          have hneB : sym ≠ .tape M.blank := by
+            rw [hsym0]; intro h; exact hNeBlank i hi (ExtSym.tape.inj h)
+          rw [ite_eq_right hneB, dite_eq_right (by omega : ¬ (w.length = 1))]
+          have hidx : w.length - 1 = i := by omega
+          have hsym' : sym = .tape (w[w.length - 1]'(by omega)) := by rw [hsym0]; simp only [hidx]
+          rw [ite_eq_left hsym']
+          congr 1; exact Fin.ext hidx
+      · have hi1 : i + 1 < w.length := by omega
+        have hr : initDFARun M w rest = some ⟨i + 1, by omega⟩ := by
+          apply (initDFARun_eq_lt_iff M w hw hDisj rest (i + 1) hi1).mpr
+          refine ⟨by simp at hlen; omega, fun p' hp' => ?_⟩
+          have h := hcells (p' + 1) (by simp; omega)
+          simp only [List.getElem_cons_succ] at h
+          rw [h, ite_eq_right (by omega : ¬ (i + (p' + 1) = 0)),
+              ite_eq_right (by omega : ¬ (i + 1 + p' = 0))]
+          have hidx : i + (p' + 1) = i + 1 + p' := by omega
+          by_cases hlt : i + 1 + p' < w.length
+          · rw [dite_eq_left (by omega : i + (p' + 1) < w.length), dite_eq_left hlt]
+            simp only [hidx]
+          · rw [dite_eq_right (by omega : ¬ (i + (p' + 1) < w.length)), dite_eq_right hlt]
+        rw [hr]; dsimp only [initDFAStep]
+        rw [dite_eq_right (by omega : ¬ (i + 1 = 0)), dite_eq_right hmNext]
+        by_cases hi0 : i = 0
+        · rw [ite_eq_left hi0] at hsym0
+          rw [dite_eq_left (by omega : i + 1 = 1), ite_eq_left hsym0]
+          congr 1; exact Fin.ext hi0.symm
+        · rw [ite_eq_right hi0, dite_eq_left hi] at hsym0
+          rw [dite_eq_right (by omega : ¬ (i + 1 = 1))]
+          have hsym' : sym = .tape (w[i + 1 - 1]'(by omega)) := by simpa using hsym0
+          rw [ite_eq_left hsym']
+          congr 1
+
+/-- **Exactness of the `(m + 1)`-State Reverse Initial-Configuration DFA (Appendix A.2)**:
+    For any input `w` of length `m ≥ 1` disjoint from `M.blank`, and any configuration spine
+    `cells` of length `N ≥ m`, the bottom-up reverse `(m + 1)`-state DFA accepts `cells`
+    if and only if `cells = M.initCfg w N`! -/
+theorem initDFARun_accepts_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
+    (M : SpaceATM Q A) (w : List A) (m N : Nat) (hm : 0 < m)
+    (hw : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank)
+    (cells : List (ExtSym Q A)) (hLen : cells.length = N) (hmN : m ≤ N) :
+    initDFARun M w cells = some ⟨0, Nat.zero_lt_succ _⟩ ↔ cells = M.initCfg w N := by
+  have hwPos : 0 < w.length := by omega
+  rw [initDFARun_eq_lt_iff M w hwPos hDisj cells 0 hwPos]
+  constructor
+  · rintro ⟨_, hcells⟩
+    apply List.ext_getElem
+    · simp [SpaceATM.initCfg, hLen]
+    · intro p hp1 hp2
+      rw [hcells p hp1]
+      simp only [SpaceATM.initCfg, List.getElem_map, List.getElem_finRange, Fin.val_cast,
+        Nat.zero_add, hwPos, dite_true]
+  · intro heq
+    refine ⟨by omega, fun p hp => ?_⟩
+    have h1 := congrArg (fun l => l[p]?) heq
+    rw [List.getElem?_eq_getElem hp] at h1
+    have hpN : p < (M.initCfg w N).length := by simp [SpaceATM.initCfg]; omega
+    rw [List.getElem?_eq_getElem hpN] at h1
+    have hget := Option.some.inj h1
+    rw [hget]
+    simp only [SpaceATM.initCfg, List.getElem_map, List.getElem_finRange, Fin.val_cast,
+      Nat.zero_add, hwPos, dite_true]
+
 /-! ### Exact Bottom-Up 3-Cell Checker `D↑TA` (Appendix A.3) -/
 
 /-- Head-count state: `0` heads seen, `1` valid matching head seen, or `rej`. -/
@@ -2255,8 +2555,8 @@ def SubNoBug {Q A : Type} [DecidableEq Q] [DecidableEq A]
   | .leafC, .leafC => True
   | .nodeA tl tr τ, .nodeA wl wr Iv ω =>
     StockLocalSyn m Iv ∧ StockAllAdjNoBug Iv ∧
-    -- Root configuration equals `initCfg M w (towerN m (k + 1))`
-    τ.rootCells.map Prod.fst = M.initCfg w (towerN m (k + 1)) ∧
+    -- Root configuration accepted by the `(m + 1)`-state bottom-up reverse DFA (Appendix A.2)!
+    initDFARun M w (τ.rootCells.map Prod.fst) = some ⟨0, Nat.zero_lt_succ _⟩ ∧
     -- `CompChecked` holds on `τ` with witness `ω` and counter `Iv`
     (∃ bul, CompChecked M m k Iv τ ω (some bul)) ∧
     -- Copy clause (i): if left child is an `a`-node, `I_{v·1} = I_v`
@@ -2308,7 +2608,8 @@ theorem noBug_irrefl {Q A : Type} [DecidableEq Q] [DecidableEq A]
     at any `a`-node `v` at relative path `rel` from `u`, `I_v.val = (I_u.val + rel.count true) % N`
     and `τ = δ_t(v)` is certified at cell `I_v.val`! -/
 theorem subNoBug_counter_and_cert {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    {M : SpaceATM Q A} {w : List A} {m k : Nat} :
+    {M : SpaceATM Q A} {w : List A} {m k : Nat} (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) :
     ∀ {tSub : DecTree Q A k} {wSub : SubWit k} {rel : List Bool}
       {tl tr : DecTree Q A k} {τ : CandCompTree Q A k}
       {wl wr : SubWit k} {Iu : StockTree k} {ω : CompWit k},
@@ -2328,15 +2629,21 @@ theorem subNoBug_counter_and_cert {Q A : Type} [DecidableEq Q] [DecidableEq A]
     subst ht; subst hw
     simp only [DecTree.subtreeAt?, Option.some.injEq, DecTree.nodeA.injEq] at hsub
     rcases hsub with ⟨_, _, rfl⟩
-    rcases hSub with ⟨hSyn, hAdj, hInit, ⟨bul, hChk⟩, _, _, _, _⟩
+    rcases hSub with ⟨hSyn, hAdj, hInitDFA, ⟨bul, hChk⟩, _, _, _, _⟩
     have hV : StockValid m Iu := stockValid_of_localSyn_allAdj hSyn hAdj
     have hlt := stockVal_lt_of_valid hV
     have hmod : (stockVal Iu + ([] : List Bool).count true) % towerN m (k + 1) = stockVal Iu := by
       simp [Nat.mod_eq_of_lt hlt]
+    have hS := (compChecked_sound M m k Iu hV τ ω bul hChk).1
+    have hRootLen : (τ.rootCells.map Prod.fst).length = towerN m (k + 1) := by
+      rw [← CandCompTree.rootCfg_eraseAddrs]
+      cases hτ : τ.eraseAddrs <;> rw [hτ] at hS <;> exact hS.1
+    have hInit : τ.rootCells.map Prod.fst = M.initCfg w (towerN m (k + 1)) :=
+      (initDFARun_accepts_iff M w m (towerN m (k + 1)) hm hwLen hDisj
+        (τ.rootCells.map Prod.fst) hRootLen (le_towerN_succ m k)).mp hInitDFA
     refine ⟨by rw [hmod]; exact hlt, ?_, ?_⟩
     · rw [CandCompTree.rootCfg_eraseAddrs]; exact hInit
-    · have hS := (compChecked_sound M m k Iu hV τ ω bul hChk).1
-      exact validCompAtCell_congr hlt (by rw [hmod]; exact hlt) hmod.symm hS
+    · exact validCompAtCell_congr hlt (by rw [hmod]; exact hlt) hmod.symm hS
   | cons dir rest ih =>
     intro tl tr τ wl wr Iu ω hSub ht hw vL vR τv hsub
     subst ht; subst hw
@@ -2387,7 +2694,8 @@ theorem subNoBug_counter_and_cert {Q A : Type} [DecidableEq Q] [DecidableEq A]
 
 /-- Extract the frontier subtree at any `c`-leaf `u` of `s` when `NoBug M w m k s t z`. -/
 theorem noBug_at_cLeaf {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    {M : SpaceATM Q A} {w : List A} {m k : Nat} :
+    {M : SpaceATM Q A} {w : List A} {m k : Nat} (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) :
     ∀ {s t : DecTree Q A k} {z : WitTree k} {u rel : List Bool}
       {vL vR : DecTree Q A k} {τv : CandCompTree Q A k},
       NoBug M w m k s t z → s.isCLeaf u →
@@ -2400,7 +2708,7 @@ theorem noBug_at_cLeaf {Q A : Type} [DecidableEq Q] [DecidableEq A]
   | .leafC, .nodeA tl tr τ, .atFrontier (.nodeA wl wr Iu ω), [], rel, vL, vR, τv,
       ⟨hIu0, hSub⟩, _, hsub => by
     have hval0 : stockVal Iu = 0 := (listBitVal_eq_zero_iff _).mpr hIu0
-    have h := subNoBug_counter_and_cert hSub rfl rfl hsub
+    have h := subNoBug_counter_and_cert hm hwLen hDisj hSub rfl rfl hsub
     simpa [hval0] using h
   | .leafC, .nodeA _ _ _, .atFrontier (.nodeA _ _ _ _), _ :: _, _, _, _, _, _, hu, _ => by
     simp [DecTree.isCLeaf, DecTree.subtreeAt?] at hu
@@ -2408,10 +2716,10 @@ theorem noBug_at_cLeaf {Q A : Type} [DecidableEq Q] [DecidableEq A]
     simp [DecTree.isCLeaf, DecTree.subtreeAt?] at hu
   | .nodeA _ _ _, .nodeA _ _ _, .nodeA _ _, false :: rest, rel, vL, vR, τv,
       ⟨hl, _⟩, hu, hsub =>
-    noBug_at_cLeaf hl hu hsub
+    noBug_at_cLeaf hm hwLen hDisj hl hu hsub
   | .nodeA _ _ _, .nodeA _ _ _, .nodeA _ _, true :: rest, rel, vL, vR, τv,
       ⟨_, hr⟩, hu, hsub =>
-    noBug_at_cLeaf hr hu hsub
+    noBug_at_cLeaf hm hwLen hDisj hr hu hsub
 
 /-- **Lemma 27 (Non-Circular Global Soundness of Succinct Counter Reduction)**:
     Any infinite directed clique `t : Nat → DecTree Q A k` witnessing
@@ -2420,6 +2728,7 @@ theorem noBug_at_cLeaf {Q A : Type} [DecidableEq Q] [DecidableEq A]
     `τLock` erases to a valid global `AcceptingCompTree` of `M` on `w` in space `N`! -/
 theorem lemma27_global_soundness {Q A : Type} [DecidableEq Q] [DecidableEq A]
     (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank)
     (t : Nat → DecTree Q A k)
     (hclique : ∀ i j, i < j → ∃ z, NoBug M w m k (t i) (t j) z) :
     ∃ vN vL vR τLock,
@@ -2476,7 +2785,7 @@ theorem lemma27_global_soundness {Q A : Type} [DecidableEq Q] [DecidableEq A]
     rcases hchain_diff (r - 1) (N - 1) (by omega) with ⟨rel, hpath, hcnt⟩
     have hsub : (t N).subtreeAt? ((chain (r - 1)).1 ++ rel) = some (.nodeA vL vR τLock) := by
       rw [← hpath]; exact hLock
-    have hcert := noBug_at_cLeaf hzr (chain (r - 1)).2 hsub
+    have hcert := noBug_at_cLeaf hm hwLen hDisj hzr (chain (r - 1)).2 hsub
     have hpeq : rel.count true % N = a := by
       have : (N - 1) - (r - 1) = N - r := by omega
       rw [hcnt, this, hmod]
@@ -2519,7 +2828,8 @@ def mkCompleteWit {Q A : Type} (m k : Nat) (hm : 0 < m) (τ : ATMCompTree Q A) :
   | _ + 1, 0, hlt => absurd hlt (Nat.not_lt_zero _)
 
 theorem subNoBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m) (τ : ATMCompTree Q A)
+    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) (τ : ATMCompTree Q A)
     (hAcc : M.AcceptingCompTree w (towerN m (k + 1)) τ) :
     ∀ (d cur : Nat) (hcur : cur < towerN m (k + 1)),
       SubNoBug M w m k (completeDecTree (attachAddrs m k hm τ) d) (mkCompleteSubWit m k hm τ d cur hcur) := by
@@ -2548,8 +2858,11 @@ theorem subNoBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
         have hl : cfg.length = N := hAcc.2.1
         apply List.ext_getElem; simp [attachAddrs, CandCompTree.rootCells, ATMCompTree.rootCfg]
         intro i hi1 hi2; simp [attachAddrs, CandCompTree.rootCells, ATMCompTree.rootCfg]; split <;> rfl
+    have hrootDFA : initDFARun M w ((attachAddrs m k hm τ).rootCells.map Prod.fst) = some ⟨0, Nat.zero_lt_succ _⟩ :=
+      (initDFARun_accepts_iff M w m N hm hwLen hDisj _
+        (by rw [hroot]; simp [SpaceATM.initCfg]) (le_towerN_succ m k)).mpr hroot
     refine ⟨stockLocalSyn_of_valid hm hIvSpec.1, stockAllAdjNoBug_of_valid hIvSpec.1,
-      hroot, ⟨_, compChecked_complete M m k hm cur hcur τ hAcc.2⟩, ?_, ?_,
+      hrootDFA, ⟨_, compChecked_complete M m k hm cur hcur τ hAcc.2⟩, ?_, ?_,
       ih cur hcur, ih ((cur + 1) % N) (Nat.mod_lt _ hNpos)⟩
     · cases d with
       | zero => trivial
@@ -2564,7 +2877,8 @@ theorem subNoBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
         rw [(lemma18_stockmeyer_local m hIvSpec.1 hNxtSpec.1).2.2.2, hIvSpec.2, hNxtSpec.2]; simp [N]
 
 theorem noBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m) (τ : ATMCompTree Q A)
+    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) (τ : ATMCompTree Q A)
     (hAcc : M.AcceptingCompTree w (towerN m (k + 1)) τ) :
     ∀ (i j : Nat) (hij : i < j),
       NoBug M w m k (completeDecTree (attachAddrs m k hm τ) i)
@@ -2579,7 +2893,7 @@ theorem noBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
       dsimp only [completeDecTree, mkCompleteWit, mkCompleteSubWit, NoBug]
       have h0Spec := mkValidStockTree_spec m k 0 (towerN_pos hm (k + 1))
       exact ⟨(listBitVal_eq_zero_iff _).mp h0Spec.2,
-        subNoBug_complete M w m k hm τ hAcc (j' + 1) 0 (towerN_pos hm (k + 1))⟩
+        subNoBug_complete M w m k hm hwLen hDisj τ hAcc (j' + 1) 0 (towerN_pos hm (k + 1))⟩
   | succ i ih =>
     intro j hij
     cases j with
@@ -2588,18 +2902,20 @@ theorem noBug_complete {Q A : Type} [DecidableEq Q] [DecidableEq A]
       exact ⟨ih j' (Nat.lt_of_succ_lt_succ hij), ih j' (Nat.lt_of_succ_lt_succ hij)⟩
 
 /-- **End-to-End Theorem 3 (`thm:tree-ramsey`)**:
-    For every space-bounded ATM `M`, input `w`, length `m ≥ 1`, and level `n = k + 1 ≥ 1`,
-    `M` has an accepting computation tree in space `towerN m (k + 1) = exp_n(m)` if and only if
-    there exists an infinite directed clique of decorated trees satisfying `∃ z, NoBug M w m k s t z`! -/
+    For every space-bounded ATM `M`, input `w` of length `m ≥ 1` disjoint from `M.blank`,
+    and level `n = k + 1 ≥ 1`, `M` has an accepting computation tree in space
+    `towerN m (k + 1) = exp_n(m)` if and only if there exists an infinite directed clique of
+    decorated trees satisfying `∃ z, NoBug M w m k s t z`! -/
 theorem theorem3_succinct_bglz_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m) :
+    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) :
     (∃ τ : ATMCompTree Q A, M.AcceptingCompTree w (towerN m (k + 1)) τ) ↔
       ExistsRam (DecTree Q A k) (fun s t => ∃ z, NoBug M w m k s t z) := by
   constructor
   · rintro ⟨τ, hAcc⟩
     let tSeq : Nat → DecTree Q A k := fun j => completeDecTree (attachAddrs m k hm τ) j
     have hcl : ∀ i j, i < j → ∃ z, NoBug M w m k (tSeq i) (tSeq j) z :=
-      fun i j hij => ⟨mkCompleteWit m k hm τ i j hij, noBug_complete M w m k hm τ hAcc i j hij⟩
+      fun i j hij => ⟨mkCompleteWit m k hm τ i j hij, noBug_complete M w m k hm hwLen hDisj τ hAcc i j hij⟩
     have hinj : Function.Injective tSeq := by
       intro i j heq
       rcases Nat.lt_trichotomy i j with hlt | hsame | hgt
@@ -2610,7 +2926,7 @@ theorem theorem3_succinct_bglz_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
         have := noBug_aCount_lt hz; rw [heq] at this; omega
     exact ⟨tSeq, hinj, hcl⟩
   · rintro ⟨tSeq, _, hcl⟩
-    rcases lemma27_global_soundness M w m k hm tSeq hcl with ⟨_, _, _, τLock, _, _, hAcc⟩
+    rcases lemma27_global_soundness M w m k hm hwLen hDisj tSeq hcl with ⟨_, _, _, τLock, _, _, hAcc⟩
     exact ⟨τLock.eraseAddrs, hAcc⟩
 
 /-- **Pure `Σ_n[∃^ram]` `S^∞`-Padding Transfer for Theorem 3 (`thm:tree-ramsey`, `thm:tree-threshold`)**:
@@ -2619,11 +2935,12 @@ theorem theorem3_succinct_bglz_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
     `noBug_aCount_lt` forces strict monotonicity of `aCount`) and remains strictly equivalent
     to ATM acceptance in space `towerN m (k + 1)`! -/
 theorem theorem3_pure_ramsey_pad_iff {Q A : Type} [DecidableEq Q] [DecidableEq A]
-    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m) :
+    (M : SpaceATM Q A) (w : List A) (m k : Nat) (hm : 0 < m)
+    (hwLen : w.length = m) (hDisj : ∀ a ∈ w, a ≠ M.blank) :
     (∃ τ : ATMCompTree Q A, M.AcceptingCompTree w (towerN m (k + 1)) τ) ↔
       ExistsRam (DecTree Q A k × Nat) (fun s t =>
         ExistsRam (WitTree k × Nat) (fun z1 _z2 => NoBug M w m k s.1 t.1 z1.1)) := by
-  rw [theorem3_succinct_bglz_iff M w m k hm]
+  rw [theorem3_succinct_bglz_iff M w m k hm hwLen hDisj]
   constructor
   · rintro ⟨tSeq, hinj, hcl⟩
     refine ⟨fun j => (tSeq j, 0), fun i j heq => hinj (congrArg Prod.fst heq), fun i j hij => ?_⟩

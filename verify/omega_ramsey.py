@@ -528,10 +528,288 @@ def test_non_injective_word_normalizer(stats):
             reps_in_cls = [w for w in L_rep if key_fn(w) == cls_key]
             assert reps_in_cls == [best], f"{name}: class {cls_key} rep {reps_in_cls} != {best}"
             stats[True] += 1
+    return len(congruences)
 
 
 # ---------------------------------------------------------------------------
-# Part (D): Depth-4 Tree / Minsky Machine Encoding Verification (BPT16)
+# Part (D): Executable Appendix B.2 & B.4 Unambiguous Lookahead Automata
+#   (3-state View 2, 9-state View 4_b, 5-state View 5a_b/5b_b, O(|Delta|) R_chain)
+# ---------------------------------------------------------------------------
+
+def encode_depth4_block(d2_nodes, sel_offset):
+    """Encode one depth-1 block `[(label, [d3_deg, ...]), ...]` into `(syms, x_bits)`."""
+    syms = [("d1", None)]
+    x_bits = [0]
+    for j, (lbl, d3_degs) in enumerate(d2_nodes):
+        syms.append(("d2", lbl))
+        x_bits.append(1 if j == sel_offset else 0)
+        for d3_deg in d3_degs:
+            syms.append(("d3", None))
+            x_bits.append(0)
+            for _ in range(d3_deg):
+                syms.append(("d4", None))
+                x_bits.append(0)
+    return syms, x_bits
+
+
+def view2_run(syms, x_bits):
+    """Exact 3-state deterministic View 2 tracker (`preX`, `atX`, `postX`)."""
+    st = "preX"
+    out = [st]
+    for (kind, _), xb in zip(syms, x_bits):
+        if kind == "d1":
+            st = "preX"
+        elif kind == "d2":
+            if xb == 1:
+                assert st == "preX"
+                st = "atX"
+            elif st == "atX":
+                st = "postX"
+        out.append(st)
+    return out
+
+
+def view4_step(st, kind, xb):
+    """Exact 9-state unambiguous lookahead transition relation (OmegaUndecFull.lean)."""
+    if kind == "d1":
+        if xb == 0 and st in ("preX", "good3", "goodPast", "bad0", "bad1", "bad2"):
+            return ["preX"]
+        return []
+    if kind == "d2":
+        if xb == 1:
+            return ["good0", "bad0"] if st == "preX" else []
+        nxt = {
+            "preX": ["preX"],
+            "good0": ["good1"],
+            "good1": ["good2"],
+            "good2": ["good3"],
+            "good3": ["goodPast"],
+            "goodPast": ["goodPast"],
+            "bad0": ["bad1"],
+            "bad1": ["bad2"],
+        }
+        return nxt.get(st, [])
+    if kind in ("d3", "d4"):
+        return [st] if xb == 0 else []
+    return []
+
+
+def view5_step(st, kind):
+    """Exact 5-state unambiguous lookahead transition relation (OmegaUndecFull.lean)."""
+    if kind == "d1":
+        return ["eq1First"] if st in ("ge2Rest", "eq1First") else []
+    if kind == "d2":
+        return ["ge2Root", "eq1Root"] if st in ("ge2Rest", "eq1First") else []
+    if kind == "d3":
+        nxt = {
+            "ge2Root": ["ge2First"],
+            "ge2First": ["ge2Rest"],
+            "ge2Rest": ["ge2Rest"],
+            "eq1Root": ["eq1First"],
+        }
+        return nxt.get(st, [])
+    if kind == "d4":
+        return [st] if st in ("ge2First", "ge2Rest", "eq1First") else []
+    return []
+
+
+def enumerate_runs(step_fn, init_state, inputs, accept_final_states):
+    """Enumerate all valid runs starting at `init_state` and ending in `accept_final_states`."""
+    runs = [[init_state]]
+    for inp in inputs:
+        nxt_runs = []
+        for r in runs:
+            for q2 in step_fn(r[-1], *inp):
+                nxt_runs.append(r + [q2])
+        runs = nxt_runs
+    return [r for r in runs if r[-1] in accept_final_states]
+
+
+def rchain_block_accepts(syms, x_bits, trans_table, q_acc):
+    """
+    Exact O(|Delta_M|)-state lookahead automaton for `R_chain` (Appendix B.4 item iii):
+    Remembers transition `tIdx` at `X`, scans `X+1, X+2, X+3`, and on the next `(1, bot)`
+    accepts iff either `off + 4 == d1Deg` (`s3`) with `dst(tIdx) == q_acc`, or `off + 4 < d1Deg`
+    (`past`) with `src(tIdx2) == dst(tIdx)` verified at `X+2`.
+    """
+    # Append closing `.d1` marker representing the start of the next depth-1 block
+    seq = list(zip(syms, x_bits)) + [(("d1", None), 0)]
+    st = ("preX",)
+    for idx, ((kind, lbl), xb) in enumerate(seq):
+        if kind == "d1":
+            if idx == 0:
+                st = ("preX",)
+            else:
+                if st[0] == "s3":
+                    _, t_id, _ok = st
+                    return trans_table[t_id][2] == q_acc
+                if st[0] == "past":
+                    return st[1]
+                return False
+        elif kind == "d2":
+            if xb == 1:
+                if st[0] != "preX" or lbl not in trans_table:
+                    return False
+                st = ("s0", lbl)
+            else:
+                if st[0] == "preX":
+                    st = ("preX",)
+                elif st[0] == "s0":
+                    st = ("s1", st[1])
+                elif st[0] == "s1":
+                    t_id = st[1]
+                    ok_next = (lbl in trans_table and trans_table[lbl][0] == trans_table[t_id][2])
+                    st = ("s2", t_id, ok_next)
+                elif st[0] == "s2":
+                    st = ("s3", st[1], st[2])
+                elif st[0] == "s3":
+                    # Strictly more d2 nodes follow X+3 => off + 4 < d1Deg (non-last!)
+                    st = ("past", st[2])
+                elif st[0] == "past":
+                    st = ("past", st[1])
+        elif kind in ("d3", "d4"):
+            if xb != 0:
+                return False
+    return False
+
+
+def test_view_and_chain_automata(stats):
+    # Test blocks combining short/long d1 degrees (2, 4, 6) and mixed d2 degrees (1, 2, 3)
+    test_blocks = [
+        [("t0", [1]), ("t1", [2, 1])],
+        [("t0", [1]), (None, [2, 2]), ("t1", [1, 1, 1]), (None, [1])],
+        [("t0", [2, 1]), (None, [1]), ("t1", [1, 2]), (None, [3, 1, 1]), ("acc", [1]), (None, [2, 2])],
+    ]
+
+    # 1. 3-state View 2 automaton
+    for blk in test_blocks:
+        for sel in range(len(blk)):
+            syms, x_bits = encode_depth4_block(blk, sel)
+            rho2 = view2_run(syms, x_bits)
+            # Check exact View 2 markers: M2 = d1, D2 = d2 at offset <= sel, L2 = d3/d4 inside offset <= sel
+            d2_idx = -1
+            for t, (kind, _) in enumerate(syms):
+                if kind == "d2":
+                    d2_idx += 1
+                in_left = (0 <= d2_idx <= sel)
+                got_d2 = (kind == "d2" and rho2[t + 1] in ("preX", "atX"))
+                got_l2 = (kind in ("d3", "d4") and rho2[t + 1] in ("preX", "atX"))
+                exp_d2 = (kind == "d2" and in_left)
+                exp_l2 = (kind in ("d3", "d4") and in_left)
+                assert got_d2 == exp_d2 and got_l2 == exp_l2, f"View2 mismatch at t={t} sel={sel}"
+                stats[exp_d2 or exp_l2] += 1
+
+    # 2. 9-state View 4_b unambiguous lookahead automaton (verifying UNIQUE valid run + exact markers!)
+    for blk in test_blocks:
+        for sel in range(len(blk)):
+            syms, x_bits = encode_depth4_block(blk, sel)
+            # Close with next `.d1` so lookahead obligations discharge identically to infinite ω-words
+            inp = [(k, xb) for (k, _), xb in zip(syms, x_bits)] + [("d1", 0)]
+            runs = enumerate_runs(view4_step, "preX", inp, {"preX"})
+            assert len(runs) == 1, f"View4 not unambiguous! got {len(runs)} runs for deg={len(blk)} sel={sel}"
+            rho = runs[0]
+            stats[True] += 1
+            good = (sel + 3 < len(blk))
+            d2_idx = -1
+            for t, (kind, _) in enumerate(syms):
+                if kind == "d2":
+                    d2_idx += 1
+                for b in (0, 1):
+                    active_st = ("good1", "good3") if b else ("good0", "good2")
+                    got_act = (rho[t + 1] in active_st)
+                    exp_act = good and (d2_idx in ((sel + 1, sel + 3) if b else (sel, sel + 2)))
+                    assert got_act == exp_act, f"View4_{b+1} mismatch at t={t} sel={sel} deg={len(blk)}"
+                    stats[exp_act] += 1
+
+    # 3. 5-state View 5a_b / 5b_b unambiguous lookahead automaton (UNIQUE run + exact product readout!)
+    for blk in test_blocks:
+        syms0, _ = encode_depth4_block(blk, 0)
+        inp5 = [(k,) for (k, _) in syms0] + [("d1",)]
+        runs5 = enumerate_runs(view5_step, "eq1First", inp5, {"eq1First"})
+        assert len(runs5) == 1, f"View5 not unambiguous! got {len(runs5)} runs for blk={blk}"
+        sigma = runs5[0]
+        stats[True] += 1
+        for sel in range(len(blk)):
+            syms, x_bits = encode_depth4_block(blk, sel)
+            inp4 = [(k, xb) for (k, _), xb in zip(syms, x_bits)] + [("d1", 0)]
+            rho = enumerate_runs(view4_step, "preX", inp4, {"preX"})[0]
+            good = (sel + 3 < len(blk))
+            d2_idx = -1
+            d3_in_d2 = 0
+            for t, (kind, _) in enumerate(syms):
+                if kind == "d2":
+                    d2_idx += 1
+                    d3_in_d2 = 0
+                elif kind == "d3":
+                    d3_in_d2 += 1
+                if kind == "d2":
+                    exp_ge2 = (len(blk[d2_idx][1]) >= 2)
+                    got_ge2 = (sigma[t + 1] == "ge2Root")
+                    assert got_ge2 == exp_ge2, f"d2HasGe2D3 mismatch at d2_idx={d2_idx}"
+                    stats[exp_ge2] += 1
+                for b in (0, 1):
+                    stA = "good1" if b else "good0"
+                    stB = "good3" if b else "good2"
+                    offA = sel + (1 if b else 0)
+                    offB = sel + (3 if b else 2)
+                    # Check View 5a_b (keep A, drop first d3 of B if deg(B) >= 2)
+                    got_m = (kind == "d2" and (rho[t + 1] == stA or (rho[t + 1] == stB and sigma[t + 1] == "ge2Root")))
+                    got_d = (kind == "d3" and (rho[t + 1] == stA or (rho[t + 1] == stB and sigma[t + 1] == "ge2Rest")))
+                    got_l = (kind == "d4" and (rho[t + 1] == stA or (rho[t + 1] == stB and sigma[t + 1] == "ge2Rest")))
+                    exp_m = (kind == "d2" and good and (d2_idx == offA or (d2_idx == offB and len(blk[d2_idx][1]) >= 2)))
+                    exp_d = (kind == "d3" and good and (d2_idx == offA or (d2_idx == offB and len(blk[d2_idx][1]) >= 2 and d3_in_d2 >= 2)))
+                    exp_l = (kind == "d4" and good and (d2_idx == offA or (d2_idx == offB and len(blk[d2_idx][1]) >= 2 and d3_in_d2 >= 2)))
+                    assert (got_m, got_d, got_l) == (exp_m, exp_d, exp_l), f"View5a_{b+1} mismatch at t={t}"
+                    stats[exp_m or exp_d or exp_l] += 1
+                    # Check View 5b_b (keep B, drop first d3 of A if deg(A) >= 2)
+                    got_m2 = (kind == "d2" and (rho[t + 1] == stB or (rho[t + 1] == stA and sigma[t + 1] == "ge2Root")))
+                    got_d2 = (kind == "d3" and (rho[t + 1] == stB or (rho[t + 1] == stA and sigma[t + 1] == "ge2Rest")))
+                    got_l2 = (kind == "d4" and (rho[t + 1] == stB or (rho[t + 1] == stA and sigma[t + 1] == "ge2Rest")))
+                    exp_m2 = (kind == "d2" and good and (d2_idx == offB or (d2_idx == offA and len(blk[d2_idx][1]) >= 2)))
+                    exp_d2 = (kind == "d3" and good and (d2_idx == offB or (d2_idx == offA and len(blk[d2_idx][1]) >= 2 and d3_in_d2 >= 2)))
+                    exp_l2 = (kind == "d4" and good and (d2_idx == offB or (d2_idx == offA and len(blk[d2_idx][1]) >= 2 and d3_in_d2 >= 2)))
+                    assert (got_m2, got_d2, got_l2) == (exp_m2, exp_d2, exp_l2), f"View5b_{b+1} mismatch at t={t}"
+                    stats[exp_m2 or exp_d2 or exp_l2] += 1
+
+    # 4. O(|Delta_M|)-state R_chain lookahead automaton (incl. non-last `acc` cheating obstruction!)
+    trans = {
+        "t0": ("q0", "inc1", "q1"),
+        "t1": ("q1", "dec1", "qacc"),
+        "t_bad": ("q2", "inc1", "qacc"),
+    }
+    blk_ok = [("t0", [1]), (None, [1]), ("t1", [2]), (None, [1]), ("acc", [1]), (None, [1])]
+    # Non-last valid chain (off=0: t0 -> t1, off+4=4 < 6)
+    s0, x0 = encode_depth4_block(blk_ok, 0)
+    assert rchain_block_accepts(s0, x0, trans, "qacc")
+    stats[True] += 1
+    # Last valid chain (off=2: t1 -> qacc, off+4=6 == 6)
+    s2, x2 = encode_depth4_block(blk_ok, 2)
+    assert rchain_block_accepts(s2, x2, trans, "qacc")
+    stats[True] += 1
+    # Too close to end (off=4: off+3=7 >= 6)
+    s4, x4 = encode_depth4_block(blk_ok, 4)
+    assert not rchain_block_accepts(s4, x4, trans, "qacc")
+    stats[False] += 1
+    # Adversarial non-last `acc` cheat: put `t1` (dst=qacc) at off=0 and `acc` at off=2 while off+4 < 6!
+    blk_cheat = [("t1", [1]), (None, [1]), ("acc", [1]), (None, [1]), ("acc", [1]), (None, [1])]
+    sc, xc = encode_depth4_block(blk_cheat, 0)
+    assert not rchain_block_accepts(sc, xc, trans, "qacc"), "R_chain failed to catch non-last acc cheat!"
+    stats[False] += 1
+    # Broken state link at off=0 (t0 -> t_bad where dst(t0)=q1 != src(t_bad)=q2)
+    blk_brk = [("t0", [1]), (None, [1]), ("t_bad", [1]), (None, [1]), ("acc", [1]), (None, [1])]
+    sb, xb = encode_depth4_block(blk_brk, 0)
+    assert not rchain_block_accepts(sb, xb, trans, "qacc")
+    stats[False] += 1
+    # Wrong final dst at off+4 == d1Deg (t0 has dst=q1 != qacc)
+    blk_badend = [("t0", [1]), (None, [1]), ("acc", [1]), (None, [1])]
+    se, xe = encode_depth4_block(blk_badend, 0)
+    assert not rchain_block_accepts(se, xe, trans, "qacc")
+    stats[False] += 1
+    return 4
+
+
+# ---------------------------------------------------------------------------
+# Part (E): Multi-Machine Depth-4 Tree / Minsky Encoding Suite (BPT16)
 # ---------------------------------------------------------------------------
 
 def build_minsky_depth4_prefix(run, num_trees=6):
@@ -542,76 +820,73 @@ def build_minsky_depth4_prefix(run, num_trees=6):
       - 2L depth-2 children: child 2j-1 has degree c1_j + 1 (label op_j),
                              child 2j has degree c2_j + 1 (label None)
       - every depth-3 node in tree m has degree m (tending to infinity!).
-    Returns list of trees, each tree = list of depth-2 nodes = (label, [d3_deg, ...]).
     """
     trees = []
     for m in range(1, num_trees + 1):
         d2_nodes = []
-        for (q, c1, c2, op) in run:
+        for (_q, c1, c2, op) in run:
             d2_nodes.append((op, [m] * (c1 + 1)))
             d2_nodes.append((None, [m] * (c2 + 1)))
         trees.append(d2_nodes)
     return trees
 
-def check_bpt_invariants(trees, trans_table, q_init, q_acc):
+
+def check_bpt_invariants(trees, trans_table, q_init, q_acc, cofin_skip=0):
     """
-    Verify all BPT Lemma 3.2 invariants (a)-(d) including inclusive left-selector `X←`
-    and drop-one-child `Inc` view on the finite depth-4 prefix `trees`.
+    Verify all BPT Lemma 3.2 invariants (a)-(d) including inclusive left-selector `X<-`,
+    drop-one-child `Inc` view, and `R_chain` lookahead on the suffix `trees[cofin_skip:]`.
     """
-    # (a) depth-3 degrees strictly grow across trees
-    d3_mins = [min(d3 for _, d3s in tr for d3 in d3s) for tr in trees]
+    tail = trees[cofin_skip:]
+    if len(tail) < 2:
+        return False
+    # (a) depth-3 degrees strictly grow across tail trees
+    d3_mins = [min(d3 for _, d3s in tr for d3 in d3s) for tr in tail]
     if not all(d3_mins[i] < d3_mins[i + 1] for i in range(len(d3_mins) - 1)):
         return False
-    # (b) flattening: all depth-1 nodes have the same even degree 2L >= 4
-    degs1 = [len(tr) for tr in trees]
+    # (b) flattening: all tail depth-1 nodes have the same even degree 2L >= 4
+    degs1 = [len(tr) for tr in tail]
     if len(set(degs1)) != 1 or degs1[0] < 4 or degs1[0] % 2 != 0:
         return False
     d = degs1[0]
     L = d // 2
-    # (c) inclusive left-selector X← for every offset i in {0..d-1} retains constant degree i+1 >= 1,
-    #     and every selector X^(i) has constant depth-2 degree n_i >= 1
+    # (c) inclusive left-selector X<- and per-selector constant depth-2 degree >= 1
     for i in range(d):
-        left_degs = [len(tr[:i + 1]) for tr in trees]
+        left_degs = [len(tr[:i + 1]) for tr in tail]
         if len(set(left_degs)) != 1 or left_degs[0] != i + 1:
             return False
-        sel_degs = [len(tr[i][1]) for tr in trees]
+        sel_degs = [len(tr[i][1]) for tr in tail]
         if len(set(sel_degs)) != 1 or sel_degs[0] < 1:
             return False
-    # (d) check odd selectors j = 0..L-1
+    # (d) check odd selectors j = 0..L-1 (using executable R_chain lookahead automaton!)
     for j in range(L):
         idx = 2 * j
-        labels = [tr[idx][0] for tr in trees]
+        labels = [tr[idx][0] for tr in tail]
         if len(set(labels)) != 1:
             return False
         op = labels[0]
         if j == 0:
             if op not in trans_table or trans_table[op][0] != q_init:
                 return False
-            # Initial counters zero => degree 1 on children 0 and 1
-            if any(len(tr[0][1]) != 1 or len(tr[1][1]) != 1 for tr in trees):
+            if any(len(tr[0][1]) != 1 or len(tr[1][1]) != 1 for tr in tail):
                 return False
         if j == L - 1:
             if op != "acc":
                 return False
-            prev_op = trees[0][2 * (j - 1)][0]
-            if trans_table[prev_op][2] != q_acc:
-                return False
         else:
             if op not in trans_table:
                 return False
-            src, kind, dst = trans_table[op]
-            if j + 1 < L - 1:
-                nxt_op = trees[0][2 * (j + 1)][0]
-                if nxt_op not in trans_table or trans_table[nxt_op][0] != dst:
+            # Verify state chaining via exact executable R_chain lookahead automaton on every tail block
+            for tr in tail:
+                syms, x_bits = encode_depth4_block(tr, idx)
+                if not rchain_block_accepts(syms, x_bits, trans_table, q_acc):
                     return False
-            # Check counter views (Same / Inc with drop-one-child / Zero)
-            x1_degs = [len(tr[idx][1]) for tr in trees]
-            x2_degs = [len(tr[idx + 1][1]) for tr in trees]
-            y1_degs = [len(tr[idx + 2][1]) for tr in trees]
-            y2_degs = [len(tr[idx + 3][1]) for tr in trees]
+            _src, kind, _dst = trans_table[op]
+            x1_degs = [len(tr[idx][1]) for tr in tail]
+            x2_degs = [len(tr[idx + 1][1]) for tr in tail]
+            y1_degs = [len(tr[idx + 2][1]) for tr in tail]
+            y2_degs = [len(tr[idx + 3][1]) for tr in tail]
             def is_same(a, b): return len(set(a + b)) == 1
             def is_inc(a, b):
-                # Require b >= 2 everywhere, drop one depth-3 child from b, check AlmostConst
                 return all(v >= 2 for v in b) and len(set(a + [v - 1 for v in b])) == 1
             if kind == "inc1":
                 if not (is_inc(x1_degs, y1_degs) and is_same(x2_degs, y2_degs)): return False
@@ -627,8 +902,13 @@ def check_bpt_invariants(trees, trans_table, q_init, q_acc):
                 if not (all(v == 1 for v in x2_degs) and is_same(x1_degs, y1_degs) and is_same(x2_degs, y2_degs)): return False
     return True
 
+
 def test_minsky_depth4(stats):
-    trans = {
+    instances = 0
+
+    # Machine 1 (halting): 6-step run exercising inc1, dec1, inc2, zero1
+    instances += 1
+    trans1 = {
         "t0": ("q0", "inc1", "q1"),
         "t1": ("q1", "inc1", "q2"),
         "t2": ("q2", "dec1", "q3"),
@@ -636,57 +916,127 @@ def test_minsky_depth4(stats):
         "t4": ("q4", "dec1", "q5"),
         "t5": ("q5", "zero1", "qacc"),
     }
-    valid_run = [
-        ("q0", 0, 0, "t0"),
-        ("q1", 1, 0, "t1"),
-        ("q2", 2, 0, "t2"),
-        ("q3", 1, 0, "t3"),
-        ("q4", 1, 1, "t4"),
-        ("q5", 0, 1, "t5"),
+    run1 = [
+        ("q0", 0, 0, "t0"), ("q1", 1, 0, "t1"), ("q2", 2, 0, "t2"),
+        ("q3", 1, 0, "t3"), ("q4", 1, 1, "t4"), ("q5", 0, 1, "t5"),
         ("qacc", 0, 1, "acc"),
     ]
-    trees = build_minsky_depth4_prefix(valid_run, num_trees=6)
-    assert check_bpt_invariants(trees, trans, "q0", "qacc")
+    assert check_bpt_invariants(build_minsky_depth4_prefix(run1, 6), trans1, "q0", "qacc")
     stats[True] += 1
-
-    for step_idx in range(len(valid_run)):
+    for step_idx in range(len(run1)):
         for field in (1, 2):
             for delta in (-1, 1):
-                new_val = valid_run[step_idx][field] + delta
+                new_val = run1[step_idx][field] + delta
                 if new_val < 0:
                     continue
-                bad_run = list(valid_run)
+                bad_run = list(run1)
                 row = list(bad_run[step_idx])
                 row[field] = new_val
                 bad_run[step_idx] = tuple(row)
-                bad_trees = build_minsky_depth4_prefix(bad_run, num_trees=6)
-                assert not check_bpt_invariants(bad_trees, trans, "q0", "qacc"), \
-                    f"Mutation ({step_idx},{field},{delta}) unexpectedly accepted!"
+                assert not check_bpt_invariants(build_minsky_depth4_prefix(bad_run, 6), trans1, "q0", "qacc")
                 stats[False] += 1
 
-    bad_t = build_minsky_depth4_prefix(valid_run, num_trees=6)
+    # Machine 2 (halting): 6-op complete machine exercising ALL 6 ops (incl. dec2 and zero2!)
+    instances += 1
+    trans2 = {
+        "a0": ("q0", "inc1", "q1"),
+        "a1": ("q1", "inc2", "q2"),
+        "a2": ("q2", "inc2", "q3"),
+        "a3": ("q3", "dec2", "q4"),
+        "a4": ("q4", "dec2", "q5"),
+        "a5": ("q5", "zero2", "q6"),
+        "a6": ("q6", "dec1", "q7"),
+        "a7": ("q7", "zero1", "qacc"),
+    }
+    run2 = [
+        ("q0", 0, 0, "a0"), ("q1", 1, 0, "a1"), ("q2", 1, 1, "a2"),
+        ("q3", 1, 2, "a3"), ("q4", 1, 1, "a4"), ("q5", 1, 0, "a5"),
+        ("q6", 1, 0, "a6"), ("q7", 0, 0, "a7"), ("qacc", 0, 0, "acc"),
+    ]
+    assert check_bpt_invariants(build_minsky_depth4_prefix(run2, 5), trans2, "q0", "qacc")
+    stats[True] += 1
+    for step_idx in range(len(run2)):
+        for field in (1, 2):
+            for delta in (-1, 1):
+                new_val = run2[step_idx][field] + delta
+                if new_val < 0:
+                    continue
+                bad_run = list(run2)
+                row = list(bad_run[step_idx])
+                row[field] = new_val
+                bad_run[step_idx] = tuple(row)
+                assert not check_bpt_invariants(build_minsky_depth4_prefix(bad_run, 5), trans2, "q0", "qacc")
+                stats[False] += 1
+
+    # Machine 3 (halting): minimal 1-step (d=2, 2d=4 depth-2 children) halting run
+    instances += 1
+    trans3 = {"z0": ("q0", "zero1", "qacc")}
+    run3 = [("q0", 0, 0, "z0"), ("qacc", 0, 0, "acc")]
+    assert check_bpt_invariants(build_minsky_depth4_prefix(run3, 4), trans3, "q0", "qacc")
+    stats[True] += 1
+    # Tamper initial counter c2 != 0
+    assert not check_bpt_invariants(build_minsky_depth4_prefix([("q0", 0, 1, "z0"), ("qacc", 0, 1, "acc")], 4), trans3, "q0", "qacc")
+    stats[False] += 1
+
+    # Machine 4 (halting with cofin prefix noise): first 2 depth-1 trees perturbed, tail stabilized
+    instances += 1
+    trees_cofin = build_minsky_depth4_prefix(run3, 6)
+    trees_cofin[0] = [("z0", [1]), (None, [1])]  # short degree-2 initial block!
+    trees_cofin[1].append((None, [2]))           # odd degree-5 second block!
+    assert not check_bpt_invariants(trees_cofin, trans3, "q0", "qacc", cofin_skip=0)
+    assert check_bpt_invariants(trees_cofin, trans3, "q0", "qacc", cofin_skip=2)
+    stats[False] += 1
+    stats[True] += 1
+
+    # Machine 5 (non-halting): infinite counter-increment loop (no path to qacc)
+    instances += 1
+    trans5 = {"l0": ("q0", "inc1", "q1"), "l1": ("q1", "inc2", "q0")}
+    for bad_candidate in (
+        [("q0", 0, 0, "l0"), ("q1", 1, 0, "acc")],
+        [("q0", 0, 0, "l0"), ("q1", 1, 0, "l1"), ("q0", 1, 1, "acc")],
+        [("q0", 0, 0, "l0"), ("q1", 1, 0, "l1")],
+    ):
+        assert not check_bpt_invariants(build_minsky_depth4_prefix(bad_candidate, 4), trans5, "q0", "qacc")
+        stats[False] += 1
+
+    # Machine 6 (non-halting zero-guard/decrement trap): dec1 on 0 or zero2 on nonzero counter
+    instances += 1
+    trans6 = {"d0": ("q0", "dec1", "qacc"), "z2": ("q0", "inc2", "q1"), "z2b": ("q1", "zero2", "qacc")}
+    for bad_candidate in (
+        [("q0", 0, 0, "d0"), ("qacc", 0, 0, "acc")],
+        [("q0", 0, 0, "z2"), ("q1", 0, 1, "z2b"), ("qacc", 0, 1, "acc")],
+    ):
+        assert not check_bpt_invariants(build_minsky_depth4_prefix(bad_candidate, 4), trans6, "q0", "qacc")
+        stats[False] += 1
+
+    # Structural drift & bounded depth-3 degree attacks on Machine 1
+    bad_t = build_minsky_depth4_prefix(run1, 6)
     bad_t[3].append((None, [4]))
-    assert not check_bpt_invariants(bad_t, trans, "q0", "qacc")
+    assert not check_bpt_invariants(bad_t, trans1, "q0", "qacc")
     stats[False] += 1
 
-    bad_t2 = build_minsky_depth4_prefix(valid_run, num_trees=6)
+    bad_t2 = build_minsky_depth4_prefix(run1, 6)
     bad_t2[4][2] = (bad_t2[4][2][0], bad_t2[4][2][1] + [5])
-    assert not check_bpt_invariants(bad_t2, trans, "q0", "qacc")
+    assert not check_bpt_invariants(bad_t2, trans1, "q0", "qacc")
     stats[False] += 1
 
-    bad_t3 = build_minsky_depth4_prefix(valid_run, num_trees=6)
+    bad_t3 = build_minsky_depth4_prefix(run1, 6)
     bad_t3 = [[(lbl, [min(d3, 2) for d3 in d3s]) for lbl, d3s in tr] for tr in bad_t3]
-    assert not check_bpt_invariants(bad_t3, trans, "q0", "qacc")
+    assert not check_bpt_invariants(bad_t3, trans1, "q0", "qacc")
     stats[False] += 1
+
+    return instances
 
 
 def run():
     stats = {True: 0, False: 0}
-    test_lim_nba(stats)
-    test_sellim_nba(stats)
-    test_non_injective_word_normalizer(stats)
-    test_minsky_depth4(stats)
-    return 8, stats
+    instances = 0
+    test_lim_nba(stats); instances += 1
+    test_sellim_nba(stats); instances += 1
+    instances += test_non_injective_word_normalizer(stats)
+    instances += test_view_and_chain_automata(stats)
+    instances += test_minsky_depth4(stats)
+    return instances, stats
 
 
 if __name__ == "__main__":
